@@ -7,6 +7,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import type { DoctorDTO, QueueState } from "@/lib/queue";
 import { fetcher, sendJson } from "@/lib/client";
 import { logoutEverywhere } from "@/lib/logout";
+import { fileToImageDataUrl } from "@/lib/image";
 import AccountsPanel from "./AccountsPanel";
 import { bn, dhakaTodayPretty, formatTime } from "@/lib/format";
 import { normalizeDigits } from "@/lib/search";
@@ -22,10 +23,12 @@ import {
   AwardIcon,
   BellIcon,
   CalendarIcon,
+  CameraIcon,
   CheckIcon,
   ClipboardIcon,
   CopyIcon,
   CrossBadgeIcon,
+  DoctorFigureIcon,
   FlagIcon,
   GradCapIcon,
   HeartPulseIcon,
@@ -102,6 +105,103 @@ const cardCls =
 
 const labelCls =
   "mb-1 flex items-center gap-1.5 text-sm font-semibold text-emerald-950 dark:text-emerald-50 [&>svg]:h-[1.05rem] [&>svg]:w-[1.05rem]";
+
+/**
+ * Doctor photo picker: upload from a file (shrunk in the browser and
+ * stored as a data URL) or paste an image link. Shows a live preview;
+ * with no photo the patient page falls back to a placeholder avatar.
+ */
+function DoctorPhotoField({
+  value,
+  onChange,
+  onError,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  onError: (message: string) => void;
+}) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [picking, setPicking] = useState(false);
+  const isUpload = value.startsWith("data:");
+
+  async function pick(file: File | undefined) {
+    if (!file) return;
+    setPicking(true);
+    onError("");
+    try {
+      onChange(await fileToImageDataUrl(file, 320));
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "ছবি আপলোড করা যায়নি।");
+    } finally {
+      setPicking(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  }
+
+  return (
+    <div>
+      <span className={labelCls}>
+        <CameraIcon />
+        ডাক্তারের ছবি
+      </span>
+      <div className="flex items-center gap-3">
+        {value ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={value}
+            alt="ডাক্তারের ছবি"
+            className="h-16 w-16 shrink-0 rounded-full object-cover ring-2 ring-emerald-500/40"
+          />
+        ) : (
+          <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-emerald-400 via-emerald-600 to-teal-800 ring-2 ring-emerald-500/30">
+            <DoctorFigureIcon className="h-9 w-9" />
+          </span>
+        )}
+        <div className="flex flex-col items-start gap-1.5">
+          <button
+            type="button"
+            disabled={picking}
+            onClick={() => fileRef.current?.click()}
+            className="shadow-glow font-display inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 px-4 py-2 text-sm font-bold text-white ring-1 ring-white/30 transition hover:brightness-110 active:scale-95 disabled:opacity-40"
+          >
+            <CameraIcon className="h-5 w-5" />
+            {picking ? "ছবি তৈরি হচ্ছে…" : value ? "ছবি বদলান" : "ছবি আপলোড করুন"}
+          </button>
+          {value && (
+            <button
+              type="button"
+              onClick={() => onChange("")}
+              className="text-sm font-semibold text-rose-600 underline-offset-2 transition hover:underline dark:text-rose-300"
+            >
+              ছবি সরিয়ে দিন
+            </button>
+          )}
+        </div>
+      </div>
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => void pick(e.target.files?.[0])}
+        aria-label="ফাইল থেকে ডাক্তারের ছবি আপলোড"
+      />
+      <input
+        className={`${inputCls} mt-2.5`}
+        placeholder="অথবা ছবির লিংক (URL) দিন"
+        value={isUpload ? "" : value}
+        onChange={(e) => onChange(e.target.value)}
+        inputMode="url"
+        aria-label="ডাক্তারের ছবির লিংক"
+      />
+      {isUpload && (
+        <p className="bn-text mt-1 text-xs text-emerald-900/55 dark:text-emerald-100/55">
+          ফাইল থেকে ছবি আপলোড করা হয়েছে — সেভ করলেই ছবিটা দেখা যাবে।
+        </p>
+      )}
+    </div>
+  );
+}
 
 /** The dashboard's sections — one open at a time, never a long mess. */
 type DashView = "queue" | "add" | "notice" | "doctors" | "settings" | "accounts";
@@ -1274,19 +1374,11 @@ export default function Dashboard() {
                           onChange={(e) => setNewDocExperience(e.target.value)}
                         />
                       </div>
-                      <div>
-                        <label className={labelCls}>
-                          <PinIcon />
-                          ডাক্তারের ছবির লিংক (URL)
-                        </label>
-                        <input
-                          className={inputCls}
-                          placeholder="https://… (না দিলে placeholder avatar দেখাবে)"
-                          value={newDocPhotoUrl}
-                          onChange={(e) => setNewDocPhotoUrl(e.target.value)}
-                          inputMode="url"
-                        />
-                      </div>
+                      <DoctorPhotoField
+                        value={newDocPhotoUrl}
+                        onChange={setNewDocPhotoUrl}
+                        onError={setActionError}
+                      />
                       <div>
                         <label className={labelCls}>
                           <HourglassIcon />
@@ -1813,13 +1905,10 @@ function DoctorEditForm({
             onChange={(e) => setExperience(e.target.value)}
             aria-label="অভিজ্ঞতা"
           />
-          <input
-            className={inputCls}
-            placeholder="ছবির লিংক (URL) — না দিলে placeholder"
+          <DoctorPhotoField
             value={photoUrl}
-            onChange={(e) => setPhotoUrl(e.target.value)}
-            inputMode="url"
-            aria-label="ডাক্তারের ছবির লিংক"
+            onChange={setPhotoUrl}
+            onError={onError}
           />
           <div className="flex items-center gap-2">
             <label className="bn-text shrink-0 text-sm font-semibold">

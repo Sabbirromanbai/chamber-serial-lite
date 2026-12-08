@@ -91,11 +91,26 @@ export function parseDoctorFields(
       throw new Error("প্রতি রোগীর সময় ১–১২০ মিনিটের মধ্যে হতে হবে।");
     out.avgMinutesPerPatient = avg;
   }
-  const photoUrl = optionalText(body, "photoUrl", 500, "ছবির লিংক");
-  if (photoUrl !== undefined) {
-    if (photoUrl !== null && !/^https?:\/\/.+/i.test(photoUrl))
-      throw new Error("ছবির লিংকটি http:// বা https:// দিয়ে শুরু হতে হবে।");
-    out.photoUrl = photoUrl;
+  if ("photoUrl" in body) {
+    const raw = asString(body.photoUrl);
+    if (raw === "") {
+      out.photoUrl = null;
+    } else if (raw.startsWith("data:image/")) {
+      // Uploaded from a file: the browser shrinks it to a small square
+      // data URL (see src/lib/image.ts), stored as-is.
+      if (
+        raw.length > 600_000 ||
+        !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(raw)
+      )
+        throw new Error("ছবিটা ঠিকমতো আপলোড হয়নি — আবার চেষ্টা করুন।");
+      out.photoUrl = raw;
+    } else {
+      if (raw.length > 500)
+        throw new Error("ছবির লিংক সর্বোচ্চ 500 অক্ষরের হতে পারবে।");
+      if (!/^https?:\/\/.+/i.test(raw))
+        throw new Error("ছবির লিংকটি http:// বা https:// দিয়ে শুরু হতে হবে।");
+      out.photoUrl = raw;
+    }
   }
   const degrees = optionalText(body, "degrees", 160, "ডিগ্রি");
   if (degrees !== undefined) out.degrees = degrees;

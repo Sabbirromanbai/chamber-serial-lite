@@ -634,6 +634,23 @@ export function PinIcon({ className = "h-6 w-6" }: IconProps) {
   );
 }
 
+export function CameraIcon({ className = "h-6 w-6" }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden>
+      <path
+        d="M4 8.5A1.5 1.5 0 0 1 5.5 7h1.7l1.6-2.4a1 1 0 0 1 .83-.45h4.74a1 1 0 0 1 .83.45L16.8 7h1.7A1.5 1.5 0 0 1 20 8.5v8A1.5 1.5 0 0 1 18.5 18h-13A1.5 1.5 0 0 1 4 16.5z"
+        fill={E500}
+        stroke={E700}
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+      <circle cx="12" cy="12.2" r="3.4" fill={G100} stroke={G600} strokeWidth="1.3" />
+      <circle cx="12" cy="12.2" r="1.4" fill={C500} />
+      <circle cx="17.6" cy="9.6" r="0.9" fill={G400} />
+    </svg>
+  );
+}
+
 export function BoltIcon({ className = "h-6 w-6" }: IconProps) {
   return (
     <svg viewBox="0 0 24 24" className={className} aria-hidden>
