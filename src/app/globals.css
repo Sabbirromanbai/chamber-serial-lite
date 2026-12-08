@@ -146,3 +146,19 @@ body {
 ::selection {
   background: rgba(245, 158, 11, 0.35);
 }
+
+/* ── Print (QR poster): only the poster sheet lands on paper ──────────
+   Toolbars and the ambient backdrop are hidden; the sheet loses its
+   shadow so it comes out clean on A4. */
+@media print {
+  .no-print,
+  .page-backdrop {
+    display: none !important;
+  }
+  body {
+    background: #fff !important;
+  }
+  .poster-sheet {
+    box-shadow: none !important;
+  }
+}

@@ -3,9 +3,10 @@
 import { useEffect, useState } from "react";
 import useSWR from "swr";
 import { AnimatePresence, motion } from "framer-motion";
-import type { QueueState } from "@/lib/queue";
+import type { PatientDTO, QueueState } from "@/lib/queue";
 import { fetcher } from "@/lib/client";
 import { bn, dhakaTodayPretty } from "@/lib/format";
+import { findNameMatches, maskPhone, parseSerialQuery } from "@/lib/search";
 import {
   DoctorProfileCard,
   EmptyState,
@@ -24,21 +25,14 @@ import {
   IconBadge,
   ListIcon,
   PauseIcon,
+  PhoneIcon,
   SearchIcon,
   SparkleIcon,
+  UsersIcon,
   XIcon,
 } from "./icons";
 
 const STORAGE_KEY = "csl-own-serial";
-
-/** Let patients type Bengali digits too: ১২ -> "12" */
-function normalizeDigits(value: string): string {
-  const map: Record<string, string> = {
-    "০": "0", "১": "1", "২": "2", "৩": "3", "৪": "4",
-    "৫": "5", "৬": "6", "৭": "7", "৮": "8", "৯": "9",
-  };
-  return value.replace(/[০-৯]/g, (d) => map[d] ?? d);
-}
 
 const cardCls =
   "relative overflow-hidden rounded-[1.75rem] border border-white/50 bg-white/80 shadow-lift backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.07]";
@@ -47,6 +41,10 @@ export default function PatientView() {
   const [ownSerial, setOwnSerial] = useState<number | null>(null);
   const [input, setInput] = useState("");
   const [loaded, setLoaded] = useState(false);
+  // Name-search results: null = no search yet, [] = no match,
+  // 2+ = the visitor must pick which entry is hers.
+  const [matches, setMatches] = useState<PatientDTO[] | null>(null);
+  const [searchedName, setSearchedName] = useState("");
 
   // Remember the patient's serial on this device.
   useEffect(() => {
@@ -68,18 +66,44 @@ export default function PatientView() {
     { refreshInterval: 4000 },
   );
 
-  function saveSerial(e: React.FormEvent) {
+  function chooseSerial(n: number) {
+    setOwnSerial(n);
+    setMatches(null);
+    window.localStorage.setItem(STORAGE_KEY, String(n));
+  }
+
+  /**
+   * One friendly lookup box: a bare number (Bengali digits OK) is a serial
+   * lookup, exactly as before. Anything else is a name search over today's
+   * waiting list + the patient in the room — one match opens it directly,
+   * several matches ask the visitor to pick hers (phone tail tells them
+   * apart), and no match shows a kind "ask reception" message.
+   */
+  function handleSearch(e: React.FormEvent) {
     e.preventDefault();
-    const n = Number(normalizeDigits(input));
-    if (Number.isInteger(n) && n > 0) {
-      setOwnSerial(n);
-      window.localStorage.setItem(STORAGE_KEY, String(n));
+    if (!data) return;
+    const serial = parseSerialQuery(input);
+    if (serial !== null) {
+      chooseSerial(serial);
+      return;
     }
+    const candidates = [
+      ...(data.nowServing ? [data.nowServing] : []),
+      ...data.waiting,
+    ];
+    const found = findNameMatches(candidates, input);
+    if (found.length === 1) {
+      chooseSerial(found[0].serial);
+      return;
+    }
+    setSearchedName(input.trim());
+    setMatches(found);
   }
 
   function clearSerial() {
     setOwnSerial(null);
     setInput("");
+    setMatches(null);
     window.localStorage.removeItem(STORAGE_KEY);
   }
 
@@ -203,20 +227,24 @@ export default function PatientView() {
                 <SearchIcon className="h-6 w-6" />
               </IconBadge>
               <h2 className="font-display text-lg font-bold leading-snug">
-                আপনার সিরিয়াল কত নম্বর?
+                আপনার সিরিয়াল খুঁজে নিন
               </h2>
             </div>
             <p className="bn-text mt-2 text-sm text-emerald-900/60 dark:text-emerald-100/60">
-              নম্বরটি লিখলেই দেখতে পাবেন আপনার আগে আর কতজন আছে।
+              আপনার নাম অথবা সিরিয়াল নম্বর লিখলেই দেখতে পাবেন আপনার আগে আর
+              কতজন আছে।
             </p>
-            <form onSubmit={saveSerial} className="mt-3.5 flex gap-2">
+            <form onSubmit={handleSearch} className="mt-3.5 flex gap-2">
               <input
                 value={input}
-                onChange={(e) => setInput(e.target.value)}
-                inputMode="numeric"
-                placeholder="যেমন: ১২"
+                onChange={(e) => {
+                  setInput(e.target.value);
+                  setMatches(null);
+                }}
+                inputMode="text"
+                placeholder="যেমন: সুমাইয়া অথবা ১২"
                 className="font-num min-w-0 flex-1 rounded-2xl border border-emerald-900/10 bg-white px-4 py-3 text-center text-xl font-bold shadow-inner outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/20 dark:border-white/15 dark:bg-white/10"
-                aria-label="আপনার সিরিয়াল নম্বর"
+                aria-label="আপনার নাম বা সিরিয়াল নম্বর"
               />
               <motion.button
                 whileTap={{ scale: 0.95 }}
@@ -228,6 +256,81 @@ export default function PatientView() {
                 দেখুন
               </motion.button>
             </form>
+            <AnimatePresence>
+              {matches !== null && matches.length === 0 && (
+                <motion.div
+                  key="no-match"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0 }}
+                  className="mt-4 flex items-start gap-3 rounded-2xl border border-coral-500/25 bg-coral-500/10 px-4 py-3"
+                  role="status"
+                >
+                  <IconBadge tone="coral" size="sm">
+                    <SearchIcon className="h-5 w-5" />
+                  </IconBadge>
+                  <p className="bn-text text-sm font-medium leading-relaxed text-coral-800 dark:text-coral-200">
+                    &quot;{searchedName}&quot; — এই নামে আজকের তালিকায় পাওয়া
+                    যায়নি। reception-এ জিজ্ঞেস করুন।
+                  </p>
+                </motion.div>
+              )}
+              {matches !== null && matches.length > 1 && (
+                <motion.div
+                  key="pick-match"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0 }}
+                  className="mt-4"
+                >
+                  <p className="bn-text flex items-center gap-1.5 text-sm font-semibold">
+                    <UsersIcon className="h-5 w-5 shrink-0" />
+                    একই নামে {bn(matches.length)} জন আছেন — ফোন নম্বর মিলিয়ে
+                    নিজেরটি বেছে নিন:
+                  </p>
+                  <ul className="mt-2.5 space-y-2">
+                    {matches.map((p) => {
+                      const masked = maskPhone(p.phone);
+                      return (
+                        <li key={p.id}>
+                          <motion.button
+                            whileTap={{ scale: 0.98 }}
+                            onClick={() => chooseSerial(p.serial)}
+                            className="shadow-card flex w-full items-center gap-3 rounded-2xl border border-emerald-900/5 bg-white px-3 py-2.5 text-left transition hover:border-emerald-500/50 hover:ring-2 hover:ring-emerald-500/20 dark:border-white/10 dark:bg-white/[0.06]"
+                          >
+                            <span
+                              className={`font-num shadow-badge flex shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 via-emerald-500 to-teal-700 font-bold text-white ring-1 ring-white/40 ${
+                                masked
+                                  ? "h-11 w-11 text-lg"
+                                  : "h-14 w-14 text-2xl"
+                              }`}
+                            >
+                              {bn(p.serial)}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate font-semibold">
+                                {p.name}
+                              </span>
+                              <span className="bn-text block text-xs text-emerald-900/60 dark:text-emerald-100/60">
+                                {p.status === "IN_ROOM"
+                                  ? "এখন ডাক্তারের রুমে আছেন"
+                                  : "অপেক্ষায় আছেন"}
+                              </span>
+                            </span>
+                            {masked && (
+                              <span className="font-num inline-flex shrink-0 items-center gap-1 text-lg font-extrabold tracking-wide text-emerald-700 dark:text-emerald-300">
+                                <PhoneIcon className="h-5 w-5" />
+                                {masked}
+                              </span>
+                            )}
+                          </motion.button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </section>
         ) : (
           <motion.section
@@ -270,6 +373,13 @@ export default function PatientView() {
                   >
                     আপনার পালা এসেছে! এখনই ভিতরে যান।
                   </motion.p>
+                  {own.reason && (
+                    <p className="bn-text mt-1 inline-flex items-center gap-1.5 text-sm text-emerald-900/70 dark:text-emerald-100/70">
+                      <HeartPulseIcon className="h-4 w-4 shrink-0" />
+                      সমস্যা:{" "}
+                      <span className="font-semibold">{own.reason}</span>
+                    </p>
+                  )}
                 </div>
               ) : own.status === "WAITING" ? (
                 <div className="text-center">
@@ -293,6 +403,13 @@ export default function PatientView() {
                       ~{bn(own.estimatedWaitMinutes ?? 0)} মিনিট
                     </span>
                   </p>
+                  {own.reason && (
+                    <p className="bn-text mt-1.5 inline-flex items-center gap-1.5 text-sm text-emerald-900/70 dark:text-emerald-100/70">
+                      <HeartPulseIcon className="h-4 w-4 shrink-0" />
+                      সমস্যা:{" "}
+                      <span className="font-semibold">{own.reason}</span>
+                    </p>
+                  )}
                 </div>
               ) : own.status === "DONE" ? (
                 <div className="flex flex-col items-center text-center">

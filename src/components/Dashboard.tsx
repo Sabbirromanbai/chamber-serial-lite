@@ -6,6 +6,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import type { QueueState } from "@/lib/queue";
 import { fetcher, sendJson } from "@/lib/client";
 import { bn, dhakaTodayPretty, formatTime } from "@/lib/format";
+import { normalizeDigits } from "@/lib/search";
 import {
   EmptyState,
   LiveDot,
@@ -24,14 +25,17 @@ import {
   CrossBadgeIcon,
   FlagIcon,
   GradCapIcon,
+  HeartPulseIcon,
   HourglassIcon,
   IconBadge,
   ListIcon,
+  LogoutIcon,
   MegaphoneIcon,
   PauseIcon,
   PhoneIcon,
   PinIcon,
   PlayIcon,
+  QrIcon,
   RequeueIcon,
   SaveIcon,
   SlidersIcon,
@@ -42,6 +46,9 @@ import {
 } from "./icons";
 
 const DELAY_CHIPS = [15, 30, 45, 60, 90];
+
+/** One-tap common visit reasons — reception can still type anything. */
+const REASON_CHIPS = ["জ্বর", "Follow-up", "Report দেখানো", "নতুন সমস্যা"];
 
 const inputCls =
   "w-full rounded-2xl border border-emerald-900/10 bg-white px-3.5 py-2.5 text-base shadow-inner outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/20 dark:border-white/15 dark:bg-white/10";
@@ -75,6 +82,8 @@ export default function Dashboard() {
   // Add-patient form
   const [patientName, setPatientName] = useState("");
   const [patientPhone, setPatientPhone] = useState("");
+  const [patientReason, setPatientReason] = useState("");
+  const [patientAge, setPatientAge] = useState("");
   const [lastAdded, setLastAdded] = useState<number | null>(null);
 
   // Notice form
@@ -115,6 +124,15 @@ export default function Dashboard() {
     } finally {
       setBusy("");
     }
+  }
+
+  async function logout() {
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } catch {
+      // Even if the call fails, going home is the safe move.
+    }
+    window.location.href = "/";
   }
 
   if (error && !data) {
@@ -183,6 +201,15 @@ export default function Dashboard() {
           aria-hidden
         />
         <div className="relative">
+          {data.authEnabled && (
+            <button
+              onClick={() => void logout()}
+              className="absolute right-0 top-0 z-10 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold text-white ring-1 ring-white/25 backdrop-blur transition hover:bg-coral-500/80"
+            >
+              <LogoutIcon className="h-4 w-4" />
+              লগআউট
+            </button>
+          )}
           <div className="flex items-center gap-3">
             <IconBadge tone="white" size="md" float>
               <StethoscopeIcon className="h-6 w-6" />
@@ -274,6 +301,12 @@ export default function Dashboard() {
                   </p>
                   <p className="bn-text text-sm text-emerald-900/60 dark:text-emerald-100/60">
                     ভিতরে আছেন • ডাকা হয়েছে {formatTime(data.nowServing.calledAt)}
+                    {data.nowServing.reason && (
+                      <> • {data.nowServing.reason}</>
+                    )}
+                    {data.nowServing.age !== null && (
+                      <> • বয়স {bn(data.nowServing.age)}</>
+                    )}
                   </p>
                 </div>
                 <StatusPill status="IN_ROOM" />
@@ -370,7 +403,7 @@ export default function Dashboard() {
               <ul className="mt-3.5 space-y-2">
                 <AnimatePresence initial={false}>
                   {data.waiting.map((p) => (
-                    <WaitingRow key={p.id} patient={p}>
+                    <WaitingRow key={p.id} patient={p} showDetails>
                       <span className="flex shrink-0 gap-1">
                         <MiniButton
                           title="দেখানো শেষ"
@@ -455,6 +488,11 @@ export default function Dashboard() {
                   const next = await sendJson("/api/patients", "POST", {
                     name: patientName,
                     phone: patientPhone,
+                    reason: patientReason,
+                    age:
+                      patientAge.trim() === ""
+                        ? undefined
+                        : Number(normalizeDigits(patientAge)),
                   });
                   const added = next.waiting[next.waiting.length - 1];
                   const inRoomSerial = next.nowServing?.serial;
@@ -469,6 +507,8 @@ export default function Dashboard() {
                   );
                   setPatientName("");
                   setPatientPhone("");
+                  setPatientReason("");
+                  setPatientAge("");
                   return next;
                 });
               }}
@@ -496,6 +536,46 @@ export default function Dashboard() {
                   onChange={(e) => setPatientPhone(e.target.value)}
                   inputMode="tel"
                 />
+              </div>
+              <div className="flex gap-2.5">
+                <input
+                  className={`${inputCls} font-num w-24 shrink-0 text-center`}
+                  placeholder="বয়স"
+                  value={patientAge}
+                  onChange={(e) => setPatientAge(e.target.value)}
+                  inputMode="numeric"
+                  aria-label="রোগীর বয়স (না দিলেও চলবে)"
+                />
+                <div className="relative min-w-0 flex-1">
+                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2">
+                    <HeartPulseIcon className="h-5 w-5 opacity-70" />
+                  </span>
+                  <input
+                    className={`${inputCls} pl-10`}
+                    placeholder="সমস্যা / আসার কারণ"
+                    value={patientReason}
+                    onChange={(e) => setPatientReason(e.target.value)}
+                    aria-label="সমস্যা বা আসার কারণ (না দিলেও চলবে)"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {REASON_CHIPS.map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() =>
+                      setPatientReason(patientReason === chip ? "" : chip)
+                    }
+                    className={`rounded-full px-3 py-1 text-xs font-bold ring-1 transition active:scale-95 ${
+                      patientReason === chip
+                        ? "shadow-glow-coral bg-gradient-to-r from-coral-400 to-coral-600 text-white ring-white/40"
+                        : "bg-coral-500/10 text-coral-700 ring-coral-500/20 hover:bg-coral-500/20 dark:bg-coral-400/10 dark:text-coral-300 dark:ring-coral-300/20"
+                    }`}
+                  >
+                    {chip}
+                  </button>
+                ))}
               </div>
               <motion.button
                 whileTap={{ scale: 0.97 }}
@@ -826,6 +906,13 @@ export default function Dashboard() {
               )}
               {copied ? "কপি হয়েছে!" : "হিসাব কপি করুন"}
             </motion.button>
+            <a
+              href="/poster"
+              className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-gold-500/50 py-2.5 font-semibold text-amber-700 transition hover:bg-gold-400 hover:text-amber-950 dark:text-gold-300 dark:hover:text-amber-950"
+            >
+              <QrIcon className="h-5 w-5" />
+              QR পোস্টার — রিসেপশনের জন্য প্রিন্ট করুন
+            </a>
           </section>
         </div>
       </div>

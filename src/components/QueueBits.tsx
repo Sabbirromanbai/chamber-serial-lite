@@ -147,16 +147,30 @@ export function StatusPill({ status }: { status: string }) {
   );
 }
 
-/** One waiting-list row, shared by dashboard and patient views. */
+/**
+ * One waiting-list row, shared by dashboard and patient views.
+ * `showDetails` (dashboard only) adds the visit reason + age under the
+ * name — the public patient page never prints reasons (health privacy).
+ */
 export function WaitingRow({
   patient,
   highlight = false,
+  showDetails = false,
   children,
 }: {
   patient: PatientDTO;
   highlight?: boolean;
+  showDetails?: boolean;
   children?: React.ReactNode;
 }) {
+  const detailText = showDetails
+    ? [
+        patient.reason,
+        patient.age !== null ? `বয়স ${bn(patient.age)}` : null,
+      ]
+        .filter((x): x is string => Boolean(x))
+        .join(" • ")
+    : "";
   return (
     <motion.li
       layout
@@ -186,6 +200,11 @@ export function WaitingRow({
           <span className="bn-text flex items-center gap-1 text-xs text-emerald-900/60 dark:text-emerald-100/60">
             <ClockIcon className="h-3.5 w-3.5 shrink-0" />
             আনুমানিক অপেক্ষা ~{bn(patient.estimatedWaitMinutes)} মিনিট
+          </span>
+        )}
+        {detailText && (
+          <span className="bn-text block truncate text-xs font-semibold text-coral-700 dark:text-coral-300">
+            {detailText}
           </span>
         )}
       </span>

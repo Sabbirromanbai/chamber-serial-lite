@@ -689,3 +689,44 @@ export function DoctorFigureIcon({ className = "h-6 w-6" }: IconProps) {
     </svg>
   );
 }
+
+export function QrIcon({ className = "h-6 w-6" }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden>
+      <rect x="3.5" y="3.5" width="7" height="7" rx="1.8" fill={E500} stroke={E700} strokeWidth="1.1" />
+      <rect x="6" y="6" width="2" height="2" rx="0.6" fill="#fff" />
+      <rect x="13.5" y="3.5" width="7" height="7" rx="1.8" fill={G400} stroke={G600} strokeWidth="1.1" />
+      <rect x="16" y="6" width="2" height="2" rx="0.6" fill="#fff" />
+      <rect x="3.5" y="13.5" width="7" height="7" rx="1.8" fill={C500} stroke={C600} strokeWidth="1.1" />
+      <rect x="6" y="16" width="2" height="2" rx="0.6" fill="#fff" />
+      <rect x="13.5" y="13.5" width="3" height="3" rx="0.9" fill={E600} />
+      <rect x="17.5" y="13.5" width="3" height="3" rx="0.9" fill={G500} />
+      <rect x="13.5" y="17.5" width="3" height="3" rx="0.9" fill={C500} />
+      <rect x="17.5" y="17.5" width="3" height="3" rx="0.9" fill={E500} />
+    </svg>
+  );
+}
+
+export function LogoutIcon({ className = "h-6 w-6" }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden>
+      <path
+        d="M13.5 4.5H8a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h5.5"
+        fill="none"
+        stroke={E600}
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+      <path d="M10.5 12H21" stroke={C500} strokeWidth="2" strokeLinecap="round" />
+      <path
+        d="M17.3 8.3 21 12l-3.7 3.7"
+        fill="none"
+        stroke={C600}
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="9.3" cy="12" r="1.2" fill={G400} />
+    </svg>
+  );
+}

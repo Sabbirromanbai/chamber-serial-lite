@@ -6,20 +6,32 @@
 
 ## যা যা আছে
 
-**সহকারীর dashboard (`/dashboard`)**
+**সহকারীর dashboard (`/dashboard`)** — স্টাফ লগইন দিয়ে সুরক্ষিত (নিচে দেখুন)
 - চেম্বারের তথ্য: ডাক্তারের নাম, চেম্বারের নাম, প্রতি রোগী গড়ে কত মিনিট — সেভ হয়ে header-এ দেখায়
-- রোগী যোগ করুন (নাম, চাইলে ফোন) → সিরিয়াল নম্বর নিজে থেকে (বাংলা সংখ্যায়)
+- ডাক্তারের প্রোফাইল: ছবির লিংক, ডিগ্রি (MBBS, FCPS…), বিশেষজ্ঞতা, অভিজ্ঞতা, ঠিকানা — রোগীরা homepage ও patient page-এ দেখেন
+- রোগী যোগ করুন (নাম, চাইলে ফোন, **সমস্যা/আসার কারণ**, **বয়স**) → সিরিয়াল নম্বর নিজে থেকে (বাংলা সংখ্যায়); কারণের জন্য এক-ট্যাপ chip: জ্বর / Follow-up / Report দেখানো / নতুন সমস্যা
+- অপেক্ষার তালিকায় প্রতিটি রোগীর সমস্যা ও বয়স এক নজরে দেখা যায় (শুধু dashboard-এ — public page-এ নয়)
 - বড় **"পরের জনকে ডাকুন"** button; এখন ভিতরে কে আছেন + কখন ডাকা হয়েছে
 - প্রতিটি রোগীর জন্য: হয়ে গেছে / আসেননি / পেছনে দিন (requeue)
 - দেরির ঘোষণা: ১৫–৯০ মিনিটের chip অথবা নিজের মতো মিনিট + বার্তা — রোগীদের আনুমানিক সময় সাথে সাথে বদলে যায়
 - বিরতি / দিন শেষ control; দিনের হিসাব (মোট, শেষ, আসেননি) এক ট্যাপে copy করা যায়
+- **QR পোস্টার** (`/poster`): রিসেপশনের দেয়ালের জন্য print-friendly পোস্টার — বড় QR কোড patient page-এর দিকে
 - প্রতিদিন Asia/Dhaka তারিখ অনুযায়ী কিউ নিজে থেকে নতুন হয়; পুরনো দিন history হিসেবে database-এ থাকে
 
 **রোগীর public page (`/patient`)** — কোনো login লাগে না
+- একদম উপরে ডাক্তারের প্রোফাইল কার্ড (ছবি, ডিগ্রি, বিশেষজ্ঞতা)
 - বিশাল আকারে live "এখন চলছে" সিরিয়াল + এরপরের সিরিয়ালগুলো
-- নিজের সিরিয়াল লিখলেই নিজের position আর আনুমানিক অপেক্ষা (device-এ নম্বরটি মনে থাকে)
+- **নাম অথবা সিরিয়াল** দিয়ে নিজেকে খুঁজুন: নাম লিখলে মিলে যাওয়া রোগীদের তালিকা আসে — একই নামে কয়েকজন থাকলে ফোন নম্বরের শেষ ৪ ডিজিট (•••• ১২৩৪) দেখে নিজেরটি চিনে নিন; একজনের বেশি মিল না থাকলে সরাসরি নিজের position আর আনুমানিক অপেক্ষা দেখায় (device-এ সিরিয়ালটি মনে থাকে); নিজের ফলাফলে নিজের সমস্যাও দেখায় — public তালিকায় কারো সমস্যা দেখানো হয় না
 - দেরির ঘোষণা banner
 - প্রতি ৪ সেকেন্ডে auto-refresh — রিলোড করতে হয় না
+
+**Homepage (`/`)** — চেম্বারের public মুখ
+- Hero-তে চেম্বার ও ডাক্তারের পরিচয় + ডাক্তারের প্রোফাইল, live status strip (এখন চলছে + অপেক্ষায় কতজন), রোগীদের জন্য ৩ ধাপে "কিভাবে কাজ করে", ঠিকানা/অভিজ্ঞতা (সেট করা থাকলে), রোগী ও স্টাফ entry card
+
+**স্টাফ লগইন (`/login`)**
+- Dashboard ও সব বদলানোর API শুধু লগইন করা স্টাফের জন্য; patient page, homepage আর read-only state API সবসময় public
+- Username/password আসে environment variable থেকে (`STAFF_USERNAME` / `STAFF_PASSWORD`) — session httpOnly cookie-তে, ৭ দিন মেয়াদ
+- **Fail-safe:** `STAFF_PASSWORD` সেট না থাকলে লগইন gate বন্ধ থাকে (dashboard আগের মতোই খোলা) — password সেট করলেই gate চালু হয়
 
 ## Stack
 
@@ -73,40 +85,43 @@ npm run start
 
 কোনো seed লাগে না — প্রথমবার চালালেই settings আর আজকের দিন নিজে থেকে তৈরি হয়ে যায়। dashboard-এর "চেম্বারের তথ্য" থেকে নাম বদলে নিন।
 
-## Deployment (Vercel + Neon/Supabase PostgreSQL)
+## Deployment (Render + Neon PostgreSQL)
 
-Production stack: **Vercel** (app) + free **PostgreSQL** (Neon বা Supabase)। Schema provider already `"postgresql"`।
+Production stack: **Render** (app — plain Node server, কোনো platform adapter লাগে না) + **Neon** PostgreSQL (database)। Schema provider already `"postgresql"`।
 
-**ধাপ ১ — Database তৈরি (একবার)**
-1. [neon.tech](https://neon.tech)-এ (বা supabase.com-এ) free account খুলে একটা নতুন PostgreSQL database/project বানান।
+**ধাপ ১ — Database (Neon, একবার)**
+1. [neon.tech](https://neon.tech)-এ free account খুলে একটা নতুন PostgreSQL project বানান।
 2. সেখান থেকে **connection string** কপি করুন — দেখতে এমন: `postgresql://USER:PASSWORD@HOST/DATABASE?sslmode=require`
 
-**ধাপ ২ — Table তৈরি (একবার, নিজের PC থেকে)**
+**ধাপ ২ — Render Web Service তৈরি**
+1. [render.com](https://render.com)-এ GitHub দিয়ে sign in করুন → **New → Web Service** → এই repo (`Sabbirromanbai/chamber-serial-lite`) connect করুন।
+2. Settings ঠিক এভাবে বসান:
+   - **Build Command:** `npm install && npx prisma db push && npm run build`  ← `db push` ধাপটাই Neon-এ সব table বানিয়ে/আপডেট করে দেয় (এই project-এ migration history ব্যবহার হয় না)
+   - **Start Command:** `npm run start`
+3. **Environment**-এ যোগ করুন:
+   - `DATABASE_URL` = ধাপ ১-এর Neon connection string
+   - `STAFF_USERNAME` = স্টাফ লগইনের username (না দিলে default `admin`)
+   - `STAFF_PASSWORD` = স্টাফ লগইনের password — **এটা সেট করলেই dashboard-এর লগইন gate চালু হবে**; সেট না থাকলে dashboard খোলা থাকবে (fail-safe)
+4. **Create Web Service** চাপুন। Build শেষ হলেই live URL পাবেন (`https://chamber-serial-lite-....onrender.com`)।
 
-Repo-র folder-এ `.env` ফাইলে আসল `DATABASE_URL` বসিয়ে চালান:
+কোনো seed লাগে না — প্রথমবার চালালেই settings আর আজকের দিন নিজে থেকে তৈরি হয়ে যায়।
 
-```bash
-npx prisma db push
-```
+> 💤 **Render free plan দিয়ে শুরু:** free service ~১৫ মিনিট idle থাকলে ঘুমিয়ে পড়ে, পরের প্রথম request-এ জাগতে ~১ মিনিট লাগতে পারে — launch-এর সময় এটা মেনে নেওয়া যায় (খরচ শূন্য)। চাইলে GasHisab-এর মতো একটা keep-alive ping দিয়ে chamber-এর সময়টুকু জাগিয়ে রাখা যায়। প্রথম paying customer এলেই **Render Starter ($7/মাস, always-on)**-এ উঠে যাওয়া যাবে — এটা শুধু plan বদলানো, কোনো rebuild লাগবে না (বিকল্প: Railway)।
 
-এই একটা command-ই fresh database-এ সব table (Settings, Day, Patient, Notice) বানিয়ে দেবে। (এই project-এ migration history ব্যবহার হয় না — `db push`-ই যথেষ্ট।)
-
-**ধাপ ৩ — Vercel-এ deploy**
-1. [vercel.com](https://vercel.com)-এ GitHub দিয়ে sign in করুন → **Add New → Project** → এই repo (`chamber-serial-lite`) Import করুন।
-2. Framework Preset: **Next.js** (নিজে থেকে ধরে নেবে)। Build Command ডিফল্টই থাকবে — `npm run build` (ভেতরে `prisma generate` চলবে)।
-3. **Environment Variables**-এ যোগ করুন:
-   - `DATABASE_URL` = ধাপ ১-এর connection string
-4. **Deploy** চাপুন। Build শেষ হলেই live URL পাবেন (`https://chamber-serial-lite-....vercel.app`)।
-
-কোনো seed লাগে না — প্রথমবার চালালেই settings আর আজকের দিন নিজে থেকে তৈরি হয়ে যায়। Database URL বদলালে Vercel-এ env var আপডেট করে redeploy করলেই হবে। পরের ধাপগুলোর জন্য দেখুন [ROADMAP.md](ROADMAP.md)।
+পরের ধাপগুলোর জন্য দেখুন [ROADMAP.md](ROADMAP.md)।
 
 ## Project structure
 
 ```
-prisma/schema.prisma        Settings, Day, Patient, Notice models
+prisma/schema.prisma        Settings, Day, Patient (name/phone/reason/age), Notice models
 src/lib/queue.ts            Queue state + estimate হিসাবের মূল logic
+src/lib/search.ts           রোগীর নাম/সিরিয়াল lookup + ফোন mask
+src/lib/auth.ts             স্টাফ লগইন (env credentials, signed cookie)
 src/lib/format.ts           বাংলা সংখ্যা + Dhaka তারিখ/সময়
-src/app/api/…               REST routes (state, settings, patients, call-next, notice, day)
+src/middleware.ts           Dashboard + mutating API-র login gate
+src/app/api/…               REST routes (state, settings, patients, call-next, notice, day, auth)
+src/app/login/page.tsx      স্টাফ লগইন পেজ
+src/app/poster/page.tsx     Print-friendly QR পোস্টার (রিসেপশনের জন্য)
 src/components/Dashboard.tsx  সহকারীর dashboard
 src/components/PatientView.tsx রোগীর live page
 src/components/QueueBits.tsx  Shared animated UI pieces

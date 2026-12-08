@@ -1,6 +1,7 @@
 import type { Day, Notice, Patient, Settings } from "@prisma/client";
 import { prisma } from "./prisma";
 import { dhakaToday } from "./format";
+import { isAuthEnabled } from "./auth";
 
 export const STATUS = {
   WAITING: "WAITING",
@@ -14,6 +15,9 @@ export interface PatientDTO {
   serial: number;
   name: string;
   phone: string | null;
+  /** Why the patient came ("কি সমস্যা") — staff/own-result display only. */
+  reason: string | null;
+  age: number | null;
   status: string;
   calledAt: string | null;
   finishedAt: string | null;
@@ -37,6 +41,8 @@ export interface QueueState {
   };
   isPaused: boolean;
   ended: boolean;
+  /** True when a staff password is configured (dashboard shows logout). */
+  authEnabled: boolean;
   notice: { delayMinutes: number; message: string; updatedAt: string } | null;
   nowServing: PatientDTO | null;
   waiting: PatientDTO[];
@@ -84,6 +90,8 @@ function toDTO(
     serial: patient.serial,
     name: patient.name,
     phone: patient.phone,
+    reason: patient.reason,
+    age: patient.age,
     status: patient.status,
     calledAt: patient.calledAt?.toISOString() ?? null,
     finishedAt: patient.finishedAt?.toISOString() ?? null,
@@ -141,6 +149,7 @@ export function buildState(
     },
     isPaused: day.isPaused,
     ended: day.endedAt !== null,
+    authEnabled: isAuthEnabled(),
     notice: day.notice
       ? {
           delayMinutes: day.notice.delayMinutes,
