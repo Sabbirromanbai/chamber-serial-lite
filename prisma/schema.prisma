@@ -13,11 +13,19 @@ datasource db {
 }
 
 /// Single-chamber settings. There is always exactly one row (id = 1).
+/// The doctor* profile fields are optional — the patient page shows a
+/// doctor profile card and falls back to a placeholder avatar when
+/// doctorPhotoUrl is empty.
 model Settings {
   id                   Int      @id @default(1)
   doctorName           String
   chamberName          String
   avgMinutesPerPatient Int      @default(10)
+  doctorPhotoUrl       String?
+  doctorDegrees        String?
+  doctorSpecialty      String?
+  doctorExperience     String?
+  chamberAddress       String?
   updatedAt            DateTime @updatedAt
 }
 

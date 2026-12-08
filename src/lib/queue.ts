@@ -29,6 +29,11 @@ export interface QueueState {
     doctorName: string;
     chamberName: string;
     avgMinutesPerPatient: number;
+    doctorPhotoUrl: string | null;
+    doctorDegrees: string | null;
+    doctorSpecialty: string | null;
+    doctorExperience: string | null;
+    chamberAddress: string | null;
   };
   isPaused: boolean;
   ended: boolean;
@@ -128,6 +133,11 @@ export function buildState(
       doctorName: settings.doctorName,
       chamberName: settings.chamberName,
       avgMinutesPerPatient: settings.avgMinutesPerPatient,
+      doctorPhotoUrl: settings.doctorPhotoUrl,
+      doctorDegrees: settings.doctorDegrees,
+      doctorSpecialty: settings.doctorSpecialty,
+      doctorExperience: settings.doctorExperience,
+      chamberAddress: settings.chamberAddress,
     },
     isPaused: day.isPaused,
     ended: day.endedAt !== null,

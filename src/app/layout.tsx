@@ -31,6 +31,7 @@ export default function RootLayout({
   return (
     <html lang="bn" className={`${displayFont.variable} ${bodyFont.variable}`}>
       <body className="font-body bg-emerald-50 text-emerald-950 antialiased dark:bg-[#04120d] dark:text-emerald-50">
+        <div className="page-backdrop" aria-hidden />
         {children}
       </body>
     </html>

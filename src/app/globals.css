@@ -21,6 +21,47 @@ body {
   line-height: 1.7;
 }
 
+/* ── Ambient page backdrop ─────────────────────────────────────────────
+   Layered mesh gradients fixed behind everything. Light mode: soft mint
+   wash; dark mode: deep green velvet. Pointer-events off, transform-free
+   so cheap phones never repaint it. */
+.page-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -10;
+  pointer-events: none;
+  background:
+    radial-gradient(52rem 30rem at 85% -10%, rgba(251, 191, 36, 0.16), transparent 60%),
+    radial-gradient(46rem 30rem at -10% 22%, rgba(16, 185, 129, 0.16), transparent 60%),
+    radial-gradient(40rem 26rem at 110% 78%, rgba(255, 107, 87, 0.1), transparent 60%),
+    linear-gradient(180deg, #eefaf3 0%, #e7f6ee 46%, #fdf8ec 100%);
+}
+@media (prefers-color-scheme: dark) {
+  .page-backdrop {
+    background:
+      radial-gradient(52rem 30rem at 85% -10%, rgba(245, 158, 11, 0.13), transparent 60%),
+      radial-gradient(46rem 30rem at -10% 22%, rgba(16, 185, 129, 0.14), transparent 60%),
+      radial-gradient(40rem 26rem at 110% 78%, rgba(255, 107, 87, 0.09), transparent 60%),
+      linear-gradient(180deg, #06231a 0%, #04150f 52%, #071009 100%);
+  }
+}
+
+/* Fine dot texture used inside the deep-green hero panels. */
+.dot-grid {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.13) 1px, transparent 1.4px);
+  background-size: 18px 18px;
+}
+
+/* Stadium-scoreboard treatment for the giant live serial number:
+   layered glow so the digits feel lit, never flat. */
+.scoreboard-num {
+  text-shadow:
+    0 0 22px rgba(251, 191, 36, 0.5),
+    0 0 64px rgba(16, 185, 129, 0.45),
+    0 4px 0 rgba(0, 0, 0, 0.22),
+    0 16px 38px rgba(0, 0, 0, 0.45);
+}
+
 /* Soft floating animation for the decorative gradient blobs. */
 @keyframes drift {
   0%,
@@ -33,6 +74,73 @@ body {
 }
 .animate-drift {
   animation: drift 9s ease-in-out infinite;
+}
+
+/* Gentle float for icons — transform only, calm enough for elderly users. */
+@keyframes float-soft {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+.icon-float {
+  animation: float-soft 3.6s ease-in-out infinite;
+}
+
+/* Slow breathing halo behind the scoreboard number (opacity/transform). */
+@keyframes halo-breathe {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.1);
+  }
+}
+.halo-breathe {
+  animation: halo-breathe 4.5s ease-in-out infinite;
+}
+
+/* Sheen sweep for the gold notice banner. */
+@keyframes sheen {
+  0% {
+    transform: translateX(-130%) skewX(-18deg);
+  }
+  55%,
+  100% {
+    transform: translateX(240%) skewX(-18deg);
+  }
+}
+.banner-sheen {
+  animation: sheen 4.2s ease-in-out infinite;
+}
+
+/* Shimmer for loading skeletons. */
+@keyframes shimmer-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+.shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    100deg,
+    transparent,
+    rgba(255, 255, 255, 0.35),
+    transparent
+  );
+  animation: shimmer-slide 1.6s ease-in-out infinite;
 }
 
 ::selection {
