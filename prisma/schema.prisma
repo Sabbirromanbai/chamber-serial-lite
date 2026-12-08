@@ -62,14 +62,41 @@ model Doctor {
 /// A tenant chamber (one doctor business). The first chamber always
 /// has the fixed id "main" (see DEFAULT_CHAMBER_ID in src/lib/queue.ts)
 /// so existing single-chamber data maps onto it without a migration.
+/// Subscription: plan is "FREE" (first-month trial) | "SINGLE" |
+/// "MULTI"; subEndsAt is when the paid/free period runs out (null =
+/// never set). Payments are recorded manually by the Super Admin
+/// (demo-led sales — bKash / cash / bank), see the Payment model.
 model Chamber {
-  id        String   @id @default(cuid())
+  id        String    @id @default(cuid())
   name      String
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  plan      String    @default("FREE")
+  subEndsAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
 
-  users   User[]
-  doctors Doctor[]
+  users    User[]
+  doctors  Doctor[]
+  payments Payment[]
+}
+
+/// One subscription payment from a chamber, recorded by the Super
+/// Admin when the chamber pays (bKash / Nagad / cash / bank). The
+/// package label and months come from the locked price table in
+/// src/lib/pricing.ts; amount is what was actually received.
+model Payment {
+  id        String   @id @default(cuid())
+  chamberId String
+  amount    Int
+  package   String
+  months    Int
+  method    String
+  note      String?
+  paidAt    DateTime @default(now())
+  createdAt DateTime @default(now())
+
+  chamber Chamber @relation(fields: [chamberId], references: [id], onDelete: Cascade)
+
+  @@index([chamberId])
 }
 
 /// A login account (Better Auth). role is one of

@@ -44,6 +44,7 @@ export async function GET(request: Request) {
           select: { id: true, name: true },
           orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
         },
+        payments: { select: { amount: true } },
         _count: { select: { users: true, doctors: true } },
       },
     });
@@ -53,6 +54,9 @@ export async function GET(request: Request) {
         name: c.name,
         isDefault: c.id === DEFAULT_CHAMBER_ID,
         createdAt: c.createdAt.toISOString(),
+        plan: c.plan,
+        subEndsAt: c.subEndsAt ? c.subEndsAt.toISOString() : null,
+        totalPaid: c.payments.reduce((sum, p) => sum + p.amount, 0),
         doctors: c.doctors,
         userCount: c._count.users,
         doctorCount: c._count.doctors,
@@ -83,8 +87,10 @@ export async function POST(request: Request) {
       throw new HttpError(400, "Chamber-এর নাম ঠিক করে লিখুন।");
     }
 
+    // New chambers start on the free first month (locked pricing).
+    const trialEnds = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
     const chamber = await prisma.chamber.create({
-      data: { name: chamberName },
+      data: { name: chamberName, plan: "FREE", subEndsAt: trialEnds },
     });
     try {
       const owner = await createUserAccount({

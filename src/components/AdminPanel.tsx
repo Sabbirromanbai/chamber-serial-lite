@@ -6,9 +6,11 @@ import useSWR from "swr";
 import { AnimatePresence, motion } from "framer-motion";
 import { bn } from "@/lib/format";
 import { logoutEverywhere } from "@/lib/logout";
+import { findPackage, PACKAGES, PAYMENT_METHODS } from "@/lib/pricing";
 import {
   AlertIcon,
   BuildingIcon,
+  CashIcon,
   CheckIcon,
   ClipboardIcon,
   IconBadge,
@@ -55,9 +57,29 @@ interface ChamberItem {
   name: string;
   isDefault: boolean;
   createdAt: string;
+  plan: string;
+  subEndsAt: string | null;
+  totalPaid: number;
   doctors: { id: string; name: string }[];
   userCount: number;
   doctorCount: number;
+}
+
+interface PaymentItem {
+  id: string;
+  chamberId: string;
+  chamberName: string;
+  amount: number;
+  package: string;
+  months: number;
+  method: string;
+  note: string | null;
+  paidAt: string;
+}
+
+interface PaymentsResponse {
+  totalRevenue: number;
+  payments: PaymentItem[];
 }
 
 interface AccountItem {
@@ -86,10 +108,44 @@ const cardCls =
   "relative overflow-hidden rounded-[1.75rem] border border-white/50 bg-white/80 p-4 shadow-lift backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.07] sm:p-5";
 
 const inputCls =
-  "w-full rounded-2xl border border-emerald-900/10 bg-white px-3.5 py-2.5 text-base shadow-inner outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/20 dark:border-white/15 dark:bg-white/10";
+  "w-full rounded-2xl border-2 border-emerald-900/25 bg-white px-3.5 py-2.5 text-base text-emerald-950 shadow-[inset_0_2px_5px_rgba(4,47,46,0.10)] outline-none transition placeholder:text-emerald-900/35 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/25 dark:border-white/30 dark:bg-white/15 dark:text-white dark:placeholder:text-white/40";
 
 const labelCls =
   "mb-1 flex items-center gap-1.5 text-sm font-semibold text-emerald-950 dark:text-emerald-50 [&>svg]:h-[1.05rem] [&>svg]:w-[1.05rem]";
+
+function fmtDate(iso: string): string {
+  return bn(
+    new Date(iso).toLocaleDateString("en-GB", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    }),
+  );
+}
+
+/** Subscription badge for one chamber: trial / active / expired. */
+function subStatus(c: ChamberItem): { text: string; cls: string } {
+  const gold =
+    "bg-gold-400/20 text-gold-700 ring-gold-500/30 dark:text-gold-300";
+  const coral =
+    "bg-coral-500/10 text-coral-600 ring-coral-500/30 dark:text-coral-300";
+  const emerald =
+    "bg-emerald-600/10 text-emerald-700 ring-emerald-600/20 dark:text-emerald-200";
+  if (!c.subEndsAt) {
+    return { text: "সাবস্ক্রিপশন সেট হয়নি", cls: coral };
+  }
+  const active = new Date(c.subEndsAt) > new Date();
+  const date = fmtDate(c.subEndsAt);
+  if (c.plan === "FREE") {
+    return active
+      ? { text: `Free Trial চলছে — শেষ ${date}`, cls: gold }
+      : { text: `Free Trial শেষ হয়েছে — ${date}`, cls: coral };
+  }
+  const planLabel = c.plan === "MULTI" ? "Multiple Doctor" : "Single Doctor";
+  return active
+    ? { text: `${planLabel} • Active — শেষ ${date}`, cls: emerald }
+    : { text: `${planLabel} • মেয়াদ শেষ — ${date}`, cls: coral };
+}
 
 async function jsonFetcher<T>(url: string): Promise<T> {
   const res = await fetch(url);
@@ -112,6 +168,11 @@ export default function AdminPanel() {
   const { data: accountsData, mutate: mutateAccounts } =
     useSWR<AccountsResponse>(
       me?.authConfigured && isAdmin ? "/api/accounts" : null,
+      jsonFetcher,
+    );
+  const { data: paymentsData, mutate: mutatePayments } =
+    useSWR<PaymentsResponse>(
+      me && isAdmin ? "/api/admin/payments" : null,
       jsonFetcher,
     );
 
@@ -251,6 +312,51 @@ export default function AdminPanel() {
             </p>
           )}
 
+          {/* ── Overview stats ───────────────────────────── */}
+          <div className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            {[
+              {
+                icon: <BuildingIcon className="h-6 w-6" />,
+                label: "মোট Chamber",
+                value: bn(chambers.length),
+              },
+              {
+                icon: <StethoscopeIcon className="h-6 w-6" />,
+                label: "মোট Doctor",
+                value: bn(
+                  chambers.reduce((sum, c) => sum + c.doctorCount, 0),
+                ),
+              },
+              {
+                icon: <UsersIcon className="h-6 w-6" />,
+                label: "মোট অ্যাকাউন্ট",
+                value: bn(chambers.reduce((sum, c) => sum + c.userCount, 0)),
+              },
+              {
+                icon: <CashIcon className="h-6 w-6" />,
+                label: "মোট আয়",
+                value: `৳${bn(paymentsData?.totalRevenue ?? 0)}`,
+              },
+            ].map((s) => (
+              <div
+                key={s.label}
+                className="flex items-center gap-2.5 rounded-3xl border border-white/50 bg-white/80 px-3.5 py-3 shadow-lift backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.07]"
+              >
+                <IconBadge tone="emerald" size="sm">
+                  {s.icon}
+                </IconBadge>
+                <span className="min-w-0 leading-tight">
+                  <span className="font-num block truncate text-lg font-extrabold">
+                    {s.value}
+                  </span>
+                  <span className="bn-text block truncate text-xs text-emerald-900/60 dark:text-emerald-100/60">
+                    {s.label}
+                  </span>
+                </span>
+              </div>
+            ))}
+          </div>
+
           {/* ── 1 · All chambers ─────────────────────────── */}
           <motion.section
             initial={{ opacity: 0, y: 18 }}
@@ -272,33 +378,113 @@ export default function AdminPanel() {
               </p>
             ) : (
               <ul className="mt-3.5 space-y-2">
-                {chambers.map((c) => (
-                  <li
-                    key={c.id}
-                    className="flex items-center gap-3 rounded-2xl bg-emerald-600/[0.06] px-3.5 py-3 ring-1 ring-emerald-600/10 dark:bg-white/5 dark:ring-white/10"
-                  >
-                    <IconBadge tone="gold" size="sm">
-                      <BuildingIcon className="h-5 w-5" />
-                    </IconBadge>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-semibold">
-                        {c.name}
-                        {c.isDefault && (
-                          <span className="ml-2 rounded-full bg-gold-400/25 px-2 py-0.5 text-xs font-bold text-gold-700 ring-1 ring-gold-500/30 dark:text-gold-300">
-                            প্রথম Chamber
+                {chambers.map((c) => {
+                  const sub = subStatus(c);
+                  return (
+                    <li
+                      key={c.id}
+                      className="rounded-2xl bg-emerald-600/[0.06] px-3.5 py-3 ring-1 ring-emerald-600/10 dark:bg-white/5 dark:ring-white/10"
+                    >
+                      <div className="flex items-center gap-3">
+                        <IconBadge tone="gold" size="sm">
+                          <BuildingIcon className="h-5 w-5" />
+                        </IconBadge>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-semibold">
+                            {c.name}
+                            {c.isDefault && (
+                              <span className="ml-2 rounded-full bg-gold-400/25 px-2 py-0.5 text-xs font-bold text-gold-700 ring-1 ring-gold-500/30 dark:text-gold-300">
+                                প্রথম Chamber
+                              </span>
+                            )}
                           </span>
-                        )}
-                      </span>
-                      <span className="bn-text block text-xs text-emerald-900/60 dark:text-emerald-100/60">
-                        {bn(c.doctorCount)} জন Doctor • {bn(c.userCount)}টি
-                        লগইন অ্যাকাউন্ট
-                      </span>
-                    </span>
-                  </li>
-                ))}
+                          <span className="bn-text block text-xs text-emerald-900/60 dark:text-emerald-100/60">
+                            {bn(c.doctorCount)} জন Doctor • {bn(c.userCount)}টি
+                            লগইন অ্যাকাউন্ট • মোট পরিশোধ ৳{bn(c.totalPaid)}
+                          </span>
+                        </span>
+                        <span
+                          className={`bn-text shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ring-1 ${sub.cls}`}
+                        >
+                          {sub.text}
+                        </span>
+                      </div>
+                      {c.doctors.length > 0 && (
+                        <div className="mt-2.5 flex flex-wrap gap-1.5 pl-1">
+                          {c.doctors.map((d) => (
+                            <span
+                              key={d.id}
+                              className="inline-flex items-center gap-1.5 rounded-full bg-white/70 px-2.5 py-1 text-xs font-semibold text-emerald-900 ring-1 ring-emerald-600/15 dark:bg-white/10 dark:text-emerald-50"
+                            >
+                              <StethoscopeIcon className="h-3.5 w-3.5" />
+                              {d.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </motion.section>
+
+          {/* ── All doctors, with their chamber ──────────── */}
+          <motion.section
+            initial={{ opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.04 }}
+            className={`${cardCls} mt-4`}
+          >
+            <div className="flex items-center gap-3">
+              <IconBadge tone="emerald" size="sm">
+                <StethoscopeIcon className="h-5 w-5" />
+              </IconBadge>
+              <h2 className="font-display text-lg font-bold">সব Doctor</h2>
+              <span className="font-num ml-auto rounded-full bg-emerald-600/10 px-2.5 py-1 text-sm font-extrabold text-emerald-700 ring-1 ring-emerald-600/15 dark:text-emerald-200">
+                {bn(chambers.reduce((sum, c) => sum + c.doctorCount, 0))} জন
+              </span>
+            </div>
+            {chambers.every((c) => c.doctors.length === 0) ? (
+              <p className="bn-text mt-3 text-sm text-emerald-900/60 dark:text-emerald-100/60">
+                এখনো কোনো Doctor যোগ হয়নি।
+              </p>
+            ) : (
+              <ul className="mt-3.5 space-y-2">
+                {chambers.flatMap((c) =>
+                  c.doctors.map((d) => (
+                    <li
+                      key={d.id}
+                      className="flex items-center gap-3 rounded-2xl bg-emerald-600/[0.06] px-3.5 py-2.5 ring-1 ring-emerald-600/10 dark:bg-white/5 dark:ring-white/10"
+                    >
+                      <IconBadge tone="gold" size="sm">
+                        <StethoscopeIcon className="h-5 w-5" />
+                      </IconBadge>
+                      <span className="min-w-0 flex-1 truncate font-semibold">
+                        {d.name}
+                      </span>
+                      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white/70 px-2.5 py-1 text-xs font-bold text-emerald-800 ring-1 ring-emerald-600/15 dark:bg-white/10 dark:text-emerald-100">
+                        <BuildingIcon className="h-3.5 w-3.5" />
+                        {c.name}
+                      </span>
+                    </li>
+                  )),
+                )}
+              </ul>
+            )}
+          </motion.section>
+
+          {/* ── Transactions ─────────────────────────────── */}
+          <TransactionsSection
+            chambers={chambers}
+            payments={paymentsData?.payments ?? []}
+            notify={notify}
+            fail={fail}
+            onChanged={() => {
+              void mutatePayments();
+              void mutateChambers();
+            }}
+          />
 
           {/* ── 2 · New chamber + owner (access দেওয়া) ──── */}
           {me.authConfigured && (
@@ -787,6 +973,218 @@ function AccountsSection({
           {busy ? "তৈরি হচ্ছে…" : "অ্যাকাউন্ট তৈরি করুন"}
         </motion.button>
       </form>
+    </motion.section>
+  );
+}
+
+/* ── Transactions: record a payment + recent history ─────────── */
+
+function TransactionsSection({
+  chambers,
+  payments,
+  notify,
+  fail,
+  onChanged,
+}: {
+  chambers: ChamberItem[];
+  payments: PaymentItem[];
+  notify: (message: string) => void;
+  fail: (message: string) => void;
+  onChanged: () => void;
+}) {
+  const [chamberId, setChamberId] = useState("");
+  const [packageKey, setPackageKey] = useState(PACKAGES[0].key);
+  const [amount, setAmount] = useState(String(PACKAGES[0].price));
+  const [method, setMethod] = useState<string>(PAYMENT_METHODS[0]);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const effectiveChamberId = chamberId || chambers[0]?.id || "";
+
+  function pickPackage(key: string) {
+    setPackageKey(key);
+    const pkg = findPackage(key);
+    if (pkg) setAmount(String(pkg.price));
+  }
+
+  async function record(e: React.FormEvent) {
+    e.preventDefault();
+    if (!effectiveChamberId) {
+      fail("আগে একটা Chamber তৈরি করুন।");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await fetch("/api/admin/payments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chamberId: effectiveChamberId,
+          package: packageKey,
+          amount: Number(amount),
+          method,
+          note,
+        }),
+      });
+      const data: unknown = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(
+          (data as { error?: string } | null)?.error ??
+            "Payment record করা যায়নি।",
+        );
+      }
+      setNote("");
+      onChanged();
+      notify("Payment record হয়েছে — Chamber-এর মেয়াদ বাড়িয়ে দেওয়া হয়েছে।");
+    } catch (err) {
+      fail(err instanceof Error ? err.message : "কাজটি করা যায়নি।");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <motion.section
+      initial={{ opacity: 0, y: 18 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: 0.05 }}
+      className={`${cardCls} mt-4`}
+    >
+      <div className="flex items-center gap-3">
+        <IconBadge tone="gold" size="sm">
+          <CashIcon className="h-5 w-5" />
+        </IconBadge>
+        <h2 className="font-display text-lg font-bold">লেনদেন (Transactions)</h2>
+        <span className="font-num ml-auto rounded-full bg-emerald-600/10 px-2.5 py-1 text-sm font-extrabold text-emerald-700 ring-1 ring-emerald-600/15 dark:text-emerald-200">
+          {bn(payments.length)}টি
+        </span>
+      </div>
+      <p className="bn-text mt-2 text-sm text-emerald-900/60 dark:text-emerald-100/60">
+        Chamber টাকা দিলে এখানে record করুন — সাথে সাথে ওই Chamber-এর
+        সাবস্ক্রিপশনের মেয়াদ প্যাকেজ অনুযায়ী বেড়ে যাবে।
+      </p>
+      <form className="mt-4 space-y-3" onSubmit={(e) => void record(e)}>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className={labelCls}>
+              <BuildingIcon />
+              Chamber
+            </label>
+            <select
+              className={inputCls}
+              value={effectiveChamberId}
+              onChange={(e) => setChamberId(e.target.value)}
+              required
+            >
+              {chambers.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className={labelCls}>
+              <ClipboardIcon />
+              প্যাকেজ
+            </label>
+            <select
+              className={inputCls}
+              value={packageKey}
+              onChange={(e) => pickPackage(e.target.value)}
+              required
+            >
+              {PACKAGES.map((p) => (
+                <option key={p.key} value={p.key}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className={labelCls}>
+              <CashIcon />
+              টাকার পরিমাণ (৳)
+            </label>
+            <input
+              className={`${inputCls} font-num`}
+              type="number"
+              min={1}
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              required
+            />
+          </div>
+          <div>
+            <label className={labelCls}>
+              <SlidersIcon />
+              মাধ্যম
+            </label>
+            <select
+              className={inputCls}
+              value={method}
+              onChange={(e) => setMethod(e.target.value)}
+              required
+            >
+              {PAYMENT_METHODS.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <div>
+          <label className={labelCls}>
+            <ClipboardIcon />
+            নোট (ঐচ্ছিক)
+          </label>
+          <input
+            className={inputCls}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="যেমন: bKash TrxID বা কোনো মন্তব্য"
+          />
+        </div>
+        <motion.button
+          whileTap={{ scale: 0.97 }}
+          type="submit"
+          disabled={busy}
+          className="shadow-glow font-display inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 py-2.5 font-bold text-white ring-1 ring-white/30 transition hover:brightness-110 disabled:opacity-40"
+        >
+          <CashIcon className="h-5 w-5" />
+          {busy ? "Record হচ্ছে…" : "Payment Record করুন"}
+        </motion.button>
+      </form>
+
+      {payments.length > 0 && (
+        <ul className="mt-4 space-y-2 border-t border-dashed border-emerald-900/10 pt-3.5 dark:border-white/10">
+          {payments.map((p) => (
+            <li
+              key={p.id}
+              className="flex items-center gap-3 rounded-2xl bg-emerald-600/[0.06] px-3.5 py-2.5 ring-1 ring-emerald-600/10 dark:bg-white/5 dark:ring-white/10"
+            >
+              <IconBadge tone="emerald" size="sm">
+                <CashIcon className="h-5 w-5" />
+              </IconBadge>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-semibold">
+                  {p.chamberName}
+                </span>
+                <span className="bn-text block truncate text-xs text-emerald-900/60 dark:text-emerald-100/60">
+                  {findPackage(p.package)?.label ?? p.package} • {p.method}
+                  {p.note ? ` • ${p.note}` : ""} • {fmtDate(p.paidAt)}
+                </span>
+              </span>
+              <span className="font-num shrink-0 text-base font-extrabold text-emerald-700 dark:text-emerald-200">
+                ৳{bn(p.amount)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
     </motion.section>
   );
 }

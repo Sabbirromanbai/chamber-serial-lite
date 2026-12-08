@@ -651,6 +651,27 @@ export function CameraIcon({ className = "h-6 w-6" }: IconProps) {
   );
 }
 
+export function CashIcon({ className = "h-6 w-6" }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden>
+      <rect
+        x="2.5"
+        y="6"
+        width="19"
+        height="12"
+        rx="2.5"
+        fill={E500}
+        stroke={E700}
+        strokeWidth="1.2"
+      />
+      <circle cx="12" cy="12" r="3.1" fill={G100} stroke={G600} strokeWidth="1.2" />
+      <circle cx="5.9" cy="9.4" r="1" fill={G400} />
+      <circle cx="18.1" cy="14.6" r="1" fill={G400} />
+      <path d="M12 10.2v3.6M10.9 11h1.7a1 1 0 0 1 0 2h-1.4" stroke={E700} strokeWidth="1.1" strokeLinecap="round" fill="none" />
+    </svg>
+  );
+}
+
 export function BoltIcon({ className = "h-6 w-6" }: IconProps) {
   return (
     <svg viewBox="0 0 24 24" className={className} aria-hidden>
