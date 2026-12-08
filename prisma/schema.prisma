@@ -47,10 +47,103 @@ model Doctor {
   photoUrl             String?
   avgMinutesPerPatient Int      @default(10)
   sortOrder            Int      @default(0)
+  chamberId            String?
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
 
   patients Patient[]
+  chamber  Chamber? @relation(fields: [chamberId], references: [id], onDelete: SetNull)
+  user     User?
+
+  @@index([chamberId])
+}
+
+/// A tenant chamber (one doctor business). The first chamber always
+/// has the fixed id "main" (see DEFAULT_CHAMBER_ID in src/lib/queue.ts)
+/// so existing single-chamber data maps onto it without a migration.
+model Chamber {
+  id        String   @id @default(cuid())
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users   User[]
+  doctors Doctor[]
+}
+
+/// A login account (Better Auth). role is one of
+/// "SUPER_ADMIN" | "OWNER" | "STAFF" | "DOCTOR" (see src/lib/session.ts).
+/// chamberId scopes the account to one chamber; SUPER_ADMIN has none
+/// (platform-wide). A DOCTOR account links to its Doctor record.
+model User {
+  id            String    @id @default(cuid())
+  name          String
+  email         String    @unique
+  emailVerified Boolean   @default(false)
+  image         String?
+  role          String    @default("STAFF")
+  chamberId     String?
+  doctorId      String?   @unique
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  sessions Session[]
+  accounts Account[]
+  chamber  Chamber? @relation(fields: [chamberId], references: [id], onDelete: SetNull)
+  doctor   Doctor?  @relation(fields: [doctorId], references: [id], onDelete: SetNull)
+
+  @@index([chamberId])
+}
+
+/// Better Auth session (database-backed, works on Workers).
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// Better Auth account. Email/password logins live here with
+/// providerId "credential", accountId = the user's id, and the
+/// password stored as a Better Auth scrypt hash.
+model Account {
+  id                    String    @id @default(cuid())
+  userId                String
+  accountId             String
+  providerId            String
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// Better Auth verification tokens (email verification / reset flows).
+model Verification {
+  id         String   @id @default(cuid())
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
 }
 
 /// One row per chamber day. The date is the Asia/Dhaka calendar date

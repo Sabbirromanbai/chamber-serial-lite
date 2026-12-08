@@ -2,6 +2,12 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getQueueState, STATUS } from "@/lib/queue";
 import { errorResponse, readJson } from "@/lib/api";
+import {
+  assertDoctorInChamber,
+  assertRole,
+  QUEUE_WORK_ROLES,
+  resolveActor,
+} from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +20,9 @@ export async function POST(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
+    // RBAC: daily queue work, own chamber only.
+    const actor = await resolveActor(request);
+    assertRole(actor, QUEUE_WORK_ROLES);
     const { id } = await context.params;
     const body = await readJson(request);
     const action = body.action as Action;
@@ -24,6 +33,7 @@ export async function POST(
       include: { day: true },
     });
     if (!patient) throw new Error("রোগীকে পাওয়া যায়নি।");
+    await assertDoctorInChamber(actor, patient.doctorId);
     if (patient.day.endedAt) throw new Error("আজকের চেম্বার শেষ হয়ে গেছে।");
 
     const now = new Date();

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import {
@@ -9,21 +9,66 @@ import {
   SlidersIcon,
   StethoscopeIcon,
 } from "@/components/icons";
+import { authClient } from "@/lib/auth-client";
 
 const inputCls =
   "w-full rounded-2xl border border-emerald-900/10 bg-white px-3.5 py-3 text-base shadow-inner outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/20 dark:border-white/15 dark:bg-white/10";
 
+type Mode = "loading" | "better-auth" | "legacy" | "open";
+
 export default function LoginPage() {
+  const [mode, setMode] = useState<Mode>("loading");
+  const [setupNeeded, setSetupNeeded] = useState(false);
+  const [email, setEmail] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const [meRes, setupRes] = await Promise.all([
+          fetch("/api/me"),
+          fetch("/api/setup"),
+        ]);
+        const me = (await meRes.json().catch(() => null)) as {
+          authConfigured?: boolean;
+          legacyMode?: boolean;
+        } | null;
+        const setup = (await setupRes.json().catch(() => null)) as {
+          needed?: boolean;
+        } | null;
+        setSetupNeeded(Boolean(setup?.needed));
+        if (me?.authConfigured) setMode("better-auth");
+        else if (me?.legacyMode) setMode("legacy");
+        else setMode("open");
+      } catch {
+        setMode("open");
+      }
+    })();
+  }, []);
+
+  function goNext() {
+    const next =
+      new URLSearchParams(window.location.search).get("next") ?? "/dashboard";
+    window.location.href = next.startsWith("/") ? next : "/dashboard";
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError("");
     try {
+      if (mode === "better-auth") {
+        const result = await authClient.signIn.email({ email, password });
+        if (result.error) {
+          throw new Error("ইমেইল বা পাসওয়ার্ড ভুল হয়েছে — আবার চেষ্টা করুন।");
+        }
+        goNext();
+        return;
+      }
+      // Legacy shared staff login.
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -36,10 +81,7 @@ export default function LoginPage() {
             "লগইন করা যায়নি — আবার চেষ্টা করুন।",
         );
       }
-      const next =
-        new URLSearchParams(window.location.search).get("next") ??
-        "/dashboard";
-      window.location.href = next.startsWith("/") ? next : "/dashboard";
+      goNext();
     } catch (err) {
       setError(err instanceof Error ? err.message : "লগইন করা যায়নি।");
       setBusy(false);
@@ -67,76 +109,124 @@ export default function LoginPage() {
             </span>
           </div>
           <h1 className="font-display mt-5 text-3xl font-extrabold">
-            স্টাফ লগইন
+            লগইন
           </h1>
           <p className="bn-text mt-1.5 text-sm text-emerald-900/60 dark:text-emerald-100/60">
-            ড্যাশবোর্ড শুধু চেম্বারের স্টাফদের জন্য। রোগীদের কোনো লগইন লাগে
+            ড্যাশবোর্ড শুধু চেম্বারের মানুষদের জন্য। রোগীদের কোনো লগইন লাগে
             না।
           </p>
         </div>
 
-        <form
-          onSubmit={submit}
-          className="relative mt-6 space-y-3 overflow-hidden rounded-[1.75rem] border border-white/50 bg-white/80 p-5 shadow-lift backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.07]"
-        >
-          <div>
-            <label
-              htmlFor="staff-username"
-              className="mb-1 flex items-center gap-1.5 text-sm font-semibold"
+        {mode === "open" ? (
+          <div className="relative mt-6 overflow-hidden rounded-[1.75rem] border border-white/50 bg-white/80 p-5 text-center shadow-lift backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.07]">
+            <p className="bn-text font-semibold">
+              লগইন এখনো চালু হয়নি — ড্যাশবোর্ড এখন খোলা আছে।
+            </p>
+            <Link
+              href="/dashboard"
+              className="shadow-glow font-display mt-4 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 py-3 text-lg font-bold text-white ring-1 ring-white/30 transition hover:brightness-110"
             >
-              <SlidersIcon className="h-[1.05rem] w-[1.05rem]" />
-              ইউজারনেম
-            </label>
-            <input
-              id="staff-username"
-              className={inputCls}
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              autoComplete="username"
-              required
-            />
+              <StethoscopeIcon className="h-5 w-5" />
+              ড্যাশবোর্ডে যান
+            </Link>
           </div>
-          <div>
-            <label
-              htmlFor="staff-password"
-              className="mb-1 flex items-center gap-1.5 text-sm font-semibold"
-            >
-              <LogoutIcon className="h-[1.05rem] w-[1.05rem]" />
-              পাসওয়ার্ড
-            </label>
-            <input
-              id="staff-password"
-              type="password"
-              className={inputCls}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoComplete="current-password"
-              required
-            />
-          </div>
-
-          {error && (
-            <motion.p
-              initial={{ opacity: 0, y: -6 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="bn-text flex items-center gap-2 rounded-2xl border border-coral-500/25 bg-coral-500/10 px-3.5 py-2.5 text-sm font-semibold text-coral-700 dark:text-coral-300"
-              role="alert"
-            >
-              <AlertIcon className="h-5 w-5 shrink-0" />
-              {error}
-            </motion.p>
-          )}
-
-          <motion.button
-            whileTap={{ scale: 0.97 }}
-            type="submit"
-            disabled={busy}
-            className="shadow-glow font-display inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 py-3 text-lg font-bold text-white ring-1 ring-white/30 transition hover:brightness-110 disabled:opacity-40"
+        ) : (
+          <form
+            onSubmit={submit}
+            className="relative mt-6 space-y-3 overflow-hidden rounded-[1.75rem] border border-white/50 bg-white/80 p-5 shadow-lift backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.07]"
           >
-            <StethoscopeIcon className="h-5 w-5" />
-            {busy ? "লগইন হচ্ছে…" : "লগইন করুন"}
-          </motion.button>
-        </form>
+            {mode === "better-auth" ? (
+              <div>
+                <label
+                  htmlFor="login-email"
+                  className="mb-1 flex items-center gap-1.5 text-sm font-semibold"
+                >
+                  <SlidersIcon className="h-[1.05rem] w-[1.05rem]" />
+                  ইমেইল
+                </label>
+                <input
+                  id="login-email"
+                  type="email"
+                  className={inputCls}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  autoComplete="email"
+                  required
+                />
+              </div>
+            ) : (
+              <div>
+                <label
+                  htmlFor="staff-username"
+                  className="mb-1 flex items-center gap-1.5 text-sm font-semibold"
+                >
+                  <SlidersIcon className="h-[1.05rem] w-[1.05rem]" />
+                  ইউজারনেম
+                </label>
+                <input
+                  id="staff-username"
+                  className={inputCls}
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  autoComplete="username"
+                  required
+                />
+              </div>
+            )}
+            <div>
+              <label
+                htmlFor="login-password"
+                className="mb-1 flex items-center gap-1.5 text-sm font-semibold"
+              >
+                <LogoutIcon className="h-[1.05rem] w-[1.05rem]" />
+                পাসওয়ার্ড
+              </label>
+              <input
+                id="login-password"
+                type="password"
+                className={inputCls}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
+                required
+              />
+            </div>
+
+            {error && (
+              <motion.p
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="bn-text flex items-center gap-2 rounded-2xl border border-coral-500/25 bg-coral-500/10 px-3.5 py-2.5 text-sm font-semibold text-coral-700 dark:text-coral-300"
+                role="alert"
+              >
+                <AlertIcon className="h-5 w-5 shrink-0" />
+                {error}
+              </motion.p>
+            )}
+
+            <motion.button
+              whileTap={{ scale: 0.97 }}
+              type="submit"
+              disabled={busy || mode === "loading"}
+              className="shadow-glow font-display inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 py-3 text-lg font-bold text-white ring-1 ring-white/30 transition hover:brightness-110 disabled:opacity-40"
+            >
+              <StethoscopeIcon className="h-5 w-5" />
+              {busy ? "লগইন হচ্ছে…" : "লগইন করুন"}
+            </motion.button>
+          </form>
+        )}
+
+        {setupNeeded && (
+          <p className="bn-text mt-4 text-center text-sm font-semibold">
+            এখনো কোনো অ্যাকাউন্ট তৈরি হয়নি —{" "}
+            <Link
+              href="/setup"
+              className="text-emerald-700 underline underline-offset-4 dark:text-emerald-300"
+            >
+              প্রথম অ্যাকাউন্ট (Super Admin) তৈরি করুন
+            </Link>
+          </p>
+        )}
 
         <p className="mt-5 text-center">
           <Link

@@ -7,10 +7,10 @@ const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 function createClient(): PrismaClient {
   const url = process.env.DATABASE_URL ?? "";
   // Cloudflare Workers cannot run Prisma's Rust query engine, so when
-  // the database is PostgreSQL (Neon in production) queries go through
-  // the Neon serverless driver adapter instead. In plain Node with a
-  // non-Postgres URL (local SQLite dev), the regular engine is used.
-  if (url.startsWith("postgres")) {
+  // the database is Neon (production) queries go through the Neon
+  // serverless driver adapter instead. Any other database — a local
+  // PostgreSQL or the local SQLite dev file — uses the regular engine.
+  if (url.startsWith("postgres") && url.includes("neon.tech")) {
     return new PrismaClient({
       adapter: new PrismaNeon({ connectionString: url }),
     });

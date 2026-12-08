@@ -5,6 +5,8 @@ import useSWR from "swr";
 import { AnimatePresence, motion } from "framer-motion";
 import type { DoctorDTO, QueueState } from "@/lib/queue";
 import { fetcher, sendJson } from "@/lib/client";
+import { authClient } from "@/lib/auth-client";
+import AccountsPanel from "./AccountsPanel";
 import { bn, dhakaTodayPretty, formatTime } from "@/lib/format";
 import { normalizeDigits } from "@/lib/search";
 import {
@@ -50,6 +52,39 @@ const DELAY_CHIPS = [15, 30, 45, 60, 90];
 /** One-tap common visit reasons — reception can still type anything. */
 const REASON_CHIPS = ["জ্বর", "Follow-up", "Report দেখানো", "নতুন সমস্যা"];
 
+/** The signed-in viewer, from /api/me (null user = legacy/open mode). */
+interface MeResponse {
+  authConfigured: boolean;
+  legacyMode: boolean;
+  user: {
+    id: string;
+    name: string;
+    email: string;
+    role: string;
+    chamberId: string | null;
+    doctorId: string | null;
+  } | null;
+}
+
+const ROLE_LABELS: Record<string, string> = {
+  SUPER_ADMIN: "Super Admin",
+  OWNER: "Owner (মালিক)",
+  STAFF: "Staff (রিসেপশন)",
+  DOCTOR: "Doctor (ডাক্তার)",
+};
+
+/** Small JSON fetcher for the /api/me and /api/accounts endpoints. */
+async function jsonFetcher<T>(url: string): Promise<T> {
+  const res = await fetch(url);
+  const data: unknown = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(
+      (data as { error?: string } | null)?.error ?? "লোড করা যায়নি।",
+    );
+  }
+  return data as T;
+}
+
 const inputCls =
   "w-full rounded-2xl border border-emerald-900/10 bg-white px-3.5 py-2.5 text-base shadow-inner outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/20 dark:border-white/15 dark:bg-white/10";
 
@@ -63,6 +98,19 @@ export default function Dashboard() {
   const { data, error, mutate } = useSWR<QueueState>("/api/state", fetcher, {
     refreshInterval: 4000,
   });
+  const { data: me } = useSWR<MeResponse>("/api/me", jsonFetcher);
+
+  // Role-based display (the API routes enforce the same rules on the
+  // server). No viewer (legacy/open mode) = the historical full access.
+  const viewer = me?.user ?? null;
+  const isDoctorView = viewer?.role === "DOCTOR";
+  const canWorkQueue =
+    !viewer ||
+    viewer.role === "SUPER_ADMIN" ||
+    viewer.role === "OWNER" ||
+    viewer.role === "STAFF";
+  const canManage =
+    !viewer || viewer.role === "SUPER_ADMIN" || viewer.role === "OWNER";
 
   const [busy, setBusy] = useState<string>("");
   const [actionError, setActionError] = useState<string>("");
@@ -194,7 +242,11 @@ export default function Dashboard() {
 
   async function logout() {
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
+      if (me?.authConfigured) {
+        await authClient.signOut();
+      } else {
+        await fetch("/api/auth/logout", { method: "POST" });
+      }
     } catch {
       // Even if the call fails, going home is the safe move.
     }
@@ -231,9 +283,16 @@ export default function Dashboard() {
     );
   }
 
+  // A DOCTOR account only ever sees their own queue.
+  const visibleDoctors = isDoctorView
+    ? data.doctors.filter((d) => d.id === viewer?.doctorId)
+    : data.doctors;
+
   // The doctor whose queue is on screen (selected tab, else the first).
   const doctor =
-    data.doctors.find((d) => d.id === selectedDoctorId) ?? data.doctors[0];
+    visibleDoctors.find((d) => d.id === selectedDoctorId) ??
+    visibleDoctors[0] ??
+    data.doctors[0];
 
   const summaryText = [
     `📋 ${data.settings.chamberName} — দিনের হিসাব`,
@@ -314,6 +373,11 @@ export default function Dashboard() {
                 {doctor.name}
                 {doctor.specialty && <> • {doctor.specialty}</>}
               </p>
+              {viewer && (
+                <p className="bn-text mt-0.5 truncate text-xs font-semibold text-gold-200">
+                  {viewer.name} • {ROLE_LABELS[viewer.role] ?? viewer.role}
+                </p>
+              )}
             </div>
           </div>
           <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -351,7 +415,7 @@ export default function Dashboard() {
         role="tablist"
         aria-label="ডাক্তার বেছে নিন"
       >
-        {data.doctors.map((d) => (
+        {visibleDoctors.map((d) => (
           <button
             key={d.id}
             role="tab"
@@ -440,6 +504,8 @@ export default function Dashboard() {
               />
             )}
 
+            {canWorkQueue && (
+              <>
             <motion.button
               whileTap={{ scale: 0.97 }}
               whileHover={{ scale: 1.01 }}
@@ -503,6 +569,8 @@ export default function Dashboard() {
                 />
               </div>
             )}
+              </>
+            )}
           </section>
 
           <section className={cardCls}>
@@ -528,6 +596,7 @@ export default function Dashboard() {
                 <AnimatePresence initial={false}>
                   {doctor.waiting.map((p) => (
                     <WaitingRow key={p.id} patient={p} showDetails>
+                      {canWorkQueue ? (
                       <span className="flex shrink-0 gap-1">
                         <MiniButton
                           title="দেখানো শেষ"
@@ -563,6 +632,7 @@ export default function Dashboard() {
                           }
                         />
                       </span>
+                      ) : null}
                     </WaitingRow>
                   ))}
                 </AnimatePresence>
@@ -596,6 +666,7 @@ export default function Dashboard() {
 
         {/* ── Right: forms & controls ─────────────────── */}
         <div className="space-y-4 md:col-span-2">
+          {canWorkQueue && (
           <section className={cardCls}>
             <div className="flex items-center gap-3">
               <IconBadge tone="emerald" size="sm">
@@ -733,7 +804,9 @@ export default function Dashboard() {
               )}
             </form>
           </section>
+          )}
 
+          {canWorkQueue && (
           <section className={cardCls}>
             <div className="flex items-center gap-3">
               <IconBadge tone="gold" size="sm">
@@ -806,7 +879,9 @@ export default function Dashboard() {
               )}
             </div>
           </section>
+          )}
 
+          {canManage && (
           <section className={cardCls}>
             <div className="flex items-center gap-3">
               <IconBadge tone="emerald" size="sm">
@@ -858,7 +933,9 @@ export default function Dashboard() {
               </motion.button>
             </form>
           </section>
+          )}
 
+          {canManage && (
           <section className={cardCls}>
             <div className="flex items-center gap-3">
               <IconBadge tone="emerald" size="sm">
@@ -987,7 +1064,9 @@ export default function Dashboard() {
               </form>
             </div>
           </section>
+          )}
 
+          {canManage && (
           <section className={cardCls}>
             <div className="flex items-center gap-3">
               <IconBadge tone="coral" size="sm">
@@ -1074,14 +1153,26 @@ export default function Dashboard() {
               )}
               {copied ? "কপি হয়েছে!" : "হিসাব কপি করুন"}
             </motion.button>
-            <a
-              href="/poster"
-              className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-gold-500/50 py-2.5 font-semibold text-amber-700 transition hover:bg-gold-400 hover:text-amber-950 dark:text-gold-300 dark:hover:text-amber-950"
-            >
-              <QrIcon className="h-5 w-5" />
-              QR পোস্টার — রিসেপশনের জন্য প্রিন্ট করুন
-            </a>
           </section>
+          )}
+
+          {/* QR poster — every signed-in role may print it. */}
+          <a
+            href="/poster"
+            className="flex w-full items-center justify-center gap-2 rounded-[1.75rem] border border-gold-500/50 bg-white/70 py-3.5 font-semibold text-amber-700 shadow-lift backdrop-blur-xl transition hover:bg-gold-400 hover:text-amber-950 dark:bg-white/[0.07] dark:text-gold-300 dark:hover:text-amber-950"
+          >
+            <QrIcon className="h-5 w-5" />
+            QR পোস্টার — রিসেপশনের জন্য প্রিন্ট করুন
+          </a>
+
+          {canManage && me?.authConfigured && (
+            <AccountsPanel
+              doctors={data.doctors}
+              viewerRole={viewer?.role ?? ""}
+              notify={showToast}
+              onError={setActionError}
+            />
+          )}
         </div>
       </div>
     </div>

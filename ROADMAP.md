@@ -22,11 +22,11 @@
 
 ## Phase 2 — আসল product
 
-### 1. Login + multi-chamber (Better Auth)
-- **Better Auth** দিয়ে doctor/assistant account — প্রতিটি চেম্বারের নিজের dashboard
-- প্রতিটি চেম্বারের আলাদা public link / slug, যেমন `/c/<chamber-slug>`
-- Role: owner (doctor) বনাম assistant — শুধু assistant-রা সিরিয়াল চালাবেন, owner রিপোর্ট দেখবেন
-- Schema-তে `Chamber` model যোগ করে Settings/Day-কে chamber-এর অধীনে নেওয়া
+### 1. Login + multi-chamber (Better Auth) — হয়ে গেছে ✅ (চালু করতে BETTER_AUTH_SECRET সেট বাকি)
+- **Better Auth** email+password account, database session; public sign-up বন্ধ — প্রথম Super Admin `/setup` থেকে, বাকি account dashboard থেকে তৈরি হয়
+- **৪টি role (locked):** SUPER_ADMIN (সব চেম্বার) / OWNER (নিজের চেম্বার: doctor, staff account, settings, report) / STAFF (শুধু সিরিয়ালের কাজ) / DOCTOR (শুধু নিজের queue দেখা)। প্রতিটি mutating API-তে server-side role + chamber-scope যাচাই (`src/lib/session.ts`) — local Postgres-এ পুরো test suite pass
+- Schema-তে `Chamber` model এসেছে; বিদ্যমান চেম্বার = fixed id `"main"`, Doctor-রা chamber-এর অধীনে; Settings/Day এখনো global (একটাই live চেম্বার) — দ্বিতীয় আসল চেম্বার এলে Day/Patient-কেও chamber-scope করতে হবে
+- বাকি: প্রতিটি চেম্বারের আলাদা public link / slug, যেমন `/c/<chamber-slug>`
 
 ### 2. Supabase PostgreSQL + Realtime
 - Prisma provider `sqlite` → `postgresql`, Supabase-এর `DATABASE_URL` (schema ইতিমধ্যেই Postgres-ready — কোনো SQLite-only trick নেই)

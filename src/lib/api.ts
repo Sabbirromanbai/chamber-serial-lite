@@ -1,10 +1,21 @@
 import { NextResponse } from "next/server";
 
+/** An error with an HTTP status — thrown by the auth/RBAC guards. */
+export class HttpError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 /** Uniform JSON error for API routes: { error: "বাংলা বার্তা" } */
 export function errorResponse(err: unknown, status = 400): NextResponse {
   const message =
     err instanceof Error ? err.message : "কিছু একটা সমস্যা হয়েছে।";
-  return NextResponse.json({ error: message }, { status });
+  const code = err instanceof HttpError ? err.status : status;
+  return NextResponse.json({ error: message }, { status: code });
 }
 
 /** Parse a JSON request body, or throw a friendly Bengali error. */

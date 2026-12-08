@@ -28,10 +28,11 @@
 **Homepage (`/`)** — চেম্বারের public মুখ
 - Hero-তে চেম্বার ও ডাক্তারের পরিচয় + ডাক্তারের প্রোফাইল, live status strip (এখন চলছে + অপেক্ষায় কতজন), রোগীদের জন্য ৩ ধাপে "কিভাবে কাজ করে", ঠিকানা/অভিজ্ঞতা (সেট করা থাকলে), রোগী ও স্টাফ entry card
 
-**স্টাফ লগইন (`/login`)**
-- Dashboard ও সব বদলানোর API শুধু লগইন করা স্টাফের জন্য; patient page, homepage আর read-only state API সবসময় public
-- Username/password আসে environment variable থেকে (`STAFF_USERNAME` / `STAFF_PASSWORD`) — session httpOnly cookie-তে, ৭ দিন মেয়াদ
-- **Fail-safe:** `STAFF_PASSWORD` সেট না থাকলে লগইন gate বন্ধ থাকে (dashboard আগের মতোই খোলা) — password সেট করলেই gate চালু হয়
+**লগইন ও ভূমিকা (`/login`) — Better Auth**
+- Dashboard ও সব বদলানোর API শুধু লগইন করা ব্যবহারকারীর জন্য; patient page, homepage আর read-only state API সবসময় public
+- **৪টি role:** `SUPER_ADMIN` (platform-এর মালিক — সব চেম্বার), `OWNER` (নিজের চেম্বার: ডাক্তার, staff account, settings, report), `STAFF` (শুধু রোজকার সিরিয়ালের কাজ), `DOCTOR` (শুধু নিজের queue দেখা — কোনো বদল নয়)। প্রতিটি অনুমতি server-side প্রতিটি API call-এ যাচাই হয়, শুধু button লুকানো নয়
+- **চালু করার ধাপ (একবারই):** Cloudflare → Workers → `chamber-serial-lite` → Settings → Variables and Secrets → Add → নাম `BETTER_AUTH_SECRET`, type **Secret**, value-তে লম্বা random লেখা (যেমন password manager দিয়ে বানানো ৩২+ অক্ষর) → Deploy। তারপর সাইটে `/setup` খুলে নাম/ইমেইল/নিজের password দিয়ে প্রথম **Super Admin** account তৈরি করুন। এরপর dashboard-এর **"লগইন অ্যাকাউন্ট"** section থেকে Owner/Staff/Doctor account তৈরি হবে — public sign-up বন্ধ
+- **Fail-safe mode ladder:** `BETTER_AUTH_SECRET` না থাকলে পুরনো shared staff login (`STAFF_USERNAME` / `STAFF_PASSWORD`) চলবে; সেটাও না থাকলে dashboard খোলা থাকে — কোনো deploy-ই মালিককে lock-out করতে পারবে না
 
 ## Stack
 
@@ -100,8 +101,8 @@ Production stack: **Cloudflare Workers** (app — OpenNext adapter দিয়�
 2. Secrets সেট করুন (একবারই — অথবা Cloudflare dashboard → Workers & Pages → `chamber-serial-lite` → Settings → Variables and Secrets):
    ```bash
    npx wrangler secret put DATABASE_URL
-   npx wrangler secret put STAFF_USERNAME   # না দিলে default "admin"
-   npx wrangler secret put STAFF_PASSWORD   # এটা সেট করলেই dashboard-এর লগইন gate চালু হবে
+   npx wrangler secret put BETTER_AUTH_SECRET   # লগইন account চালু করতে (লম্বা random string)
+   # Legacy (শুধু BETTER_AUTH_SECRET না থাকলে): STAFF_PASSWORD সেট করলে পুরনো shared staff-login gate চালু হয়
    ```
 3. Deploy: `npm run deploy` (= `opennextjs-cloudflare build` + `wrangler deploy`)
    Live URL হবে: `https://chamber-serial-lite.<আপনার-account>.workers.dev`
@@ -119,14 +120,18 @@ Local-এ Workers runtime-এই test করতে: `npm run preview` (OpenNext 
 ```
 wrangler.jsonc              Cloudflare Workers config (nodejs_compat, ASSETS)
 open-next.config.ts         OpenNext Cloudflare adapter config
-prisma/schema.prisma        Settings, Day, Patient (name/phone/reason/age), Notice models
+prisma/schema.prisma        Settings, Day, Patient (name/phone/reason/age), Notice, Doctor, Chamber + Better Auth models (User/Session/Account/Verification)
 src/lib/queue.ts            Queue state + estimate হিসাবের মূল logic
 src/lib/search.ts           রোগীর নাম/সিরিয়াল lookup + ফোন mask
-src/lib/auth.ts             স্টাফ লগইন (env credentials, signed cookie)
+src/lib/auth.ts             Better Auth config (email+password, sign-up বন্ধ, role fields)
+src/lib/session.ts          Server-side session + RBAC guards + account তৈরি
+src/lib/legacy-auth.ts      পুরনো shared staff login (BETTER_AUTH_SECRET না থাকলে)
+src/lib/auth-config.ts      কোন auth mode চলছে (import-free, middleware-safe)
 src/lib/format.ts           বাংলা সংখ্যা + Dhaka তারিখ/সময়
 src/middleware.ts           Dashboard + mutating API-র login gate
-src/app/api/…               REST routes (state, settings, patients, call-next, notice, day, auth)
-src/app/login/page.tsx      স্টাফ লগইন পেজ
+src/app/api/…               REST routes (state, settings, patients, call-next, notice, day, auth, accounts, setup, me)
+src/app/login/page.tsx      লগইন পেজ
+src/app/setup/page.tsx      প্রথম Super Admin account তৈরির পেজ (একবারই)
 src/app/poster/page.tsx     Print-friendly QR পোস্টার (রিসেপশনের জন্য)
 src/components/Dashboard.tsx  সহকারীর dashboard
 src/components/PatientView.tsx রোগীর live page

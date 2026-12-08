@@ -1,7 +1,31 @@
-import type { Day, Doctor, Notice, Patient, Settings } from "@prisma/client";
+import type {
+  Chamber,
+  Day,
+  Doctor,
+  Notice,
+  Patient,
+  Settings,
+} from "@prisma/client";
 import { prisma } from "./prisma";
 import { dhakaToday } from "./format";
-import { isAuthEnabled } from "./auth";
+import { isAnyAuthEnabled } from "./auth-config";
+
+/**
+ * The first (and currently only) chamber has a fixed id, so all
+ * pre-tenancy data — doctors, and the accounts created for them —
+ * maps onto it without a data migration.
+ */
+export const DEFAULT_CHAMBER_ID = "main";
+
+/** The default chamber row, created from the settings on first run. */
+export async function ensureDefaultChamber(): Promise<Chamber> {
+  const settings = await getSettings();
+  return prisma.chamber.upsert({
+    where: { id: DEFAULT_CHAMBER_ID },
+    update: {},
+    create: { id: DEFAULT_CHAMBER_ID, name: settings.chamberName },
+  });
+}
 
 export const STATUS = {
   WAITING: "WAITING",
@@ -89,10 +113,23 @@ export async function getTodayDay(): Promise<Day> {
  * them, so upgrading never loses the existing queue.
  */
 export async function ensureDoctors(): Promise<Doctor[]> {
+  await ensureDefaultChamber();
   const existing = await prisma.doctor.findMany({
     orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
   });
-  if (existing.length > 0) return existing;
+  if (existing.length > 0) {
+    // Backfill the chamber link for doctors created before tenancy.
+    if (existing.some((d) => d.chamberId === null)) {
+      await prisma.doctor.updateMany({
+        where: { chamberId: null },
+        data: { chamberId: DEFAULT_CHAMBER_ID },
+      });
+      return prisma.doctor.findMany({
+        orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+      });
+    }
+    return existing;
+  }
 
   const settings = await getSettings();
   const doctor = await prisma.doctor.create({
@@ -104,6 +141,7 @@ export async function ensureDoctors(): Promise<Doctor[]> {
       photoUrl: settings.doctorPhotoUrl,
       avgMinutesPerPatient: settings.avgMinutesPerPatient,
       sortOrder: 0,
+      chamberId: DEFAULT_CHAMBER_ID,
     },
   });
   await prisma.patient.updateMany({
@@ -225,7 +263,7 @@ export function buildState(
     },
     isPaused: day.isPaused,
     ended: day.endedAt !== null,
-    authEnabled: isAuthEnabled(),
+    authEnabled: isAnyAuthEnabled(),
     notice: day.notice
       ? {
           delayMinutes: day.notice.delayMinutes,

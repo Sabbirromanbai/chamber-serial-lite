@@ -2,6 +2,11 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getQueueState, getTodayDay } from "@/lib/queue";
 import { errorResponse, readJson } from "@/lib/api";
+import {
+  assertRole,
+  CHAMBER_MANAGE_ROLES,
+  resolveActor,
+} from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +16,10 @@ type Action = (typeof ACTIONS)[number];
 /** Day controls: pause / resume the chamber, or end / reopen the day. */
 export async function POST(request: Request) {
   try {
+    // RBAC: pausing/ending the day is chamber management, not daily
+    // queue work — OWNER / SUPER_ADMIN only (locked role rules).
+    const actor = await resolveActor(request);
+    assertRole(actor, CHAMBER_MANAGE_ROLES);
     const body = await readJson(request);
     const action = body.action as Action;
     if (!ACTIONS.includes(action)) throw new Error("সঠিক কাজটি বেছে নিন।");

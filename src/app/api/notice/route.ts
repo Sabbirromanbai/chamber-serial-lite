@@ -2,12 +2,20 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getQueueState, getTodayDay } from "@/lib/queue";
 import { asInt, asString, errorResponse, readJson } from "@/lib/api";
+import {
+  assertRole,
+  QUEUE_WORK_ROLES,
+  resolveActor,
+} from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
 /** Publish (or update) today's delay notice — patients' estimates grow. */
 export async function POST(request: Request) {
   try {
+    // RBAC: the delay notice is daily queue work (staff included).
+    const actor = await resolveActor(request);
+    assertRole(actor, QUEUE_WORK_ROLES);
     const body = await readJson(request);
     const delayMinutes = asInt(body.delayMinutes);
     const message = asString(body.message);
@@ -30,8 +38,10 @@ export async function POST(request: Request) {
 }
 
 /** Remove today's delay notice. */
-export async function DELETE() {
+export async function DELETE(request: Request) {
   try {
+    const actor = await resolveActor(request);
+    assertRole(actor, QUEUE_WORK_ROLES);
     const day = await getTodayDay();
     await prisma.notice.deleteMany({ where: { dayId: day.id } });
     return NextResponse.json(await getQueueState());

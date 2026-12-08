@@ -2,20 +2,32 @@ import { NextResponse } from "next/server";
 import {
   checkCredentials,
   createSessionToken,
-  isAuthEnabled,
+  isLegacyAuthEnabled,
   SESSION_COOKIE,
   SESSION_MAX_AGE_SECONDS,
-} from "@/lib/auth";
+} from "@/lib/legacy-auth";
+import { isBetterAuthEnabled } from "@/lib/auth-config";
 import { asString, errorResponse, readJson } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 
-/** Staff login: verify env credentials, set the httpOnly session cookie. */
+/**
+ * Legacy shared-staff-login endpoint. It only serves while the app is
+ * in legacy mode (STAFF_PASSWORD set, BETTER_AUTH_SECRET not set).
+ * In Better Auth mode, sign-in goes through /api/auth/sign-in/email —
+ * this endpoint answers 410 so old clients fail loudly, not silently.
+ * In open mode (no auth configured) a "login" simply succeeds, as
+ * before, because the dashboard is open anyway.
+ */
 export async function POST(request: Request) {
   try {
-    if (!isAuthEnabled()) {
-      // Fail-safe mode: no password configured yet — the dashboard is
-      // open anyway, so a "login" simply succeeds without a cookie.
+    if (isBetterAuthEnabled()) {
+      return NextResponse.json(
+        { error: "পুরনো লগইন বন্ধ — নতুন লগইন পেজ ব্যবহার করুন।" },
+        { status: 410 },
+      );
+    }
+    if (!isLegacyAuthEnabled()) {
       return NextResponse.json({ ok: true, authEnabled: false });
     }
     const body = await readJson(request);

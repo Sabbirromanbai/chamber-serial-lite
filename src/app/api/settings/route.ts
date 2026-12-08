@@ -2,6 +2,11 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getQueueState, getSettings } from "@/lib/queue";
 import { asString, errorResponse, optionalText, readJson } from "@/lib/api";
+import {
+  assertRole,
+  CHAMBER_MANAGE_ROLES,
+  resolveActor,
+} from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +16,9 @@ export const dynamic = "force-dynamic";
  */
 export async function PUT(request: Request) {
   try {
+    // RBAC: settings are chamber management — OWNER / SUPER_ADMIN only.
+    const actor = await resolveActor(request);
+    assertRole(actor, CHAMBER_MANAGE_ROLES);
     const body = await readJson(request);
     const chamberName = asString(body.chamberName);
     if (!chamberName || chamberName.length > 80)

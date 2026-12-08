@@ -2,6 +2,12 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { assertDayOpen, getQueueState, getTodayDay } from "@/lib/queue";
 import { asInt, asString, errorResponse, readJson } from "@/lib/api";
+import {
+  assertDoctorInChamber,
+  assertRole,
+  QUEUE_WORK_ROLES,
+  resolveActor,
+} from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +17,10 @@ export const dynamic = "force-dynamic";
  */
 export async function POST(request: Request) {
   try {
+    // RBAC: daily queue work — SUPER_ADMIN / OWNER / STAFF of the
+    // doctor's own chamber (DOCTOR accounts are view-only).
+    const actor = await resolveActor(request);
+    assertRole(actor, QUEUE_WORK_ROLES);
     const body = await readJson(request);
     const name = asString(body.name);
     const phone = asString(body.phone);
@@ -29,6 +39,7 @@ export async function POST(request: Request) {
       where: { id: doctorId },
     });
     if (!doctor) throw new Error("ডাক্তারকে পাওয়া যায়নি।");
+    await assertDoctorInChamber(actor, doctorId);
 
     const day = await getTodayDay();
     assertDayOpen(day);
