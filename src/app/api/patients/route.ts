@@ -5,7 +5,10 @@ import { asInt, asString, errorResponse, readJson } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 
-/** Add a patient to today's queue; the serial number is automatic. */
+/**
+ * Add a patient to one doctor's queue for today; the serial number is
+ * automatic and counts only within that doctor's own queue.
+ */
 export async function POST(request: Request) {
   try {
     const body = await readJson(request);
@@ -13,6 +16,7 @@ export async function POST(request: Request) {
     const phone = asString(body.phone);
     const reason = asString(body.reason);
     const age = asInt(body.age);
+    const doctorId = asString(body.doctorId);
 
     if (!name || name.length > 80)
       throw new Error("রোগীর নাম ঠিক করে লিখুন।");
@@ -20,13 +24,18 @@ export async function POST(request: Request) {
     if (reason.length > 120) throw new Error("সমস্যার বর্ণনা বেশি বড়।");
     if (age !== null && (age < 0 || age > 130))
       throw new Error("বয়স ঠিক করে লিখুন।");
+    if (!doctorId) throw new Error("আগে একজন ডাক্তার বেছে নিন।");
+    const doctor = await prisma.doctor.findUnique({
+      where: { id: doctorId },
+    });
+    if (!doctor) throw new Error("ডাক্তারকে পাওয়া যায়নি।");
 
     const day = await getTodayDay();
     assertDayOpen(day);
 
-    // Next serial = highest serial today + 1 (first patient gets 1).
+    // Next serial = highest serial in this doctor's queue today + 1.
     const max = await prisma.patient.aggregate({
-      where: { dayId: day.id },
+      where: { dayId: day.id, doctorId },
       _max: { serial: true, sortOrder: true },
     });
     const serial = (max._max.serial ?? 0) + 1;
@@ -34,6 +43,7 @@ export async function POST(request: Request) {
     await prisma.patient.create({
       data: {
         dayId: day.id,
+        doctorId,
         serial,
         sortOrder: (max._max.sortOrder ?? 0) + 1,
         name,

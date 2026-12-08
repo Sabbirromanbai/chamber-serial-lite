@@ -1,4 +1,4 @@
-import type { Day, Notice, Patient, Settings } from "@prisma/client";
+import type { Day, Doctor, Notice, Patient, Settings } from "@prisma/client";
 import { prisma } from "./prisma";
 import { dhakaToday } from "./format";
 import { isAuthEnabled } from "./auth";
@@ -12,6 +12,7 @@ export const STATUS = {
 
 export interface PatientDTO {
   id: string;
+  doctorId: string | null;
   serial: number;
   name: string;
   phone: string | null;
@@ -21,22 +22,31 @@ export interface PatientDTO {
   status: string;
   calledAt: string | null;
   finishedAt: string | null;
-  /** 1-based place among waiting patients; 0 when in the room. */
+  /** 1-based place among this doctor's waiting patients; 0 when in the room. */
   position: number | null;
   /** Estimated minutes until this patient is called. */
   estimatedWaitMinutes: number | null;
 }
 
+/** One doctor's profile + their own independent queue for today. */
+export interface DoctorDTO {
+  id: string;
+  name: string;
+  degrees: string | null;
+  specialty: string | null;
+  experience: string | null;
+  photoUrl: string | null;
+  avgMinutesPerPatient: number;
+  nowServing: PatientDTO | null;
+  waiting: PatientDTO[];
+  finished: PatientDTO[];
+  counts: { total: number; waiting: number; done: number; noShow: number };
+}
+
 export interface QueueState {
   date: string;
   settings: {
-    doctorName: string;
     chamberName: string;
-    avgMinutesPerPatient: number;
-    doctorPhotoUrl: string | null;
-    doctorDegrees: string | null;
-    doctorSpecialty: string | null;
-    doctorExperience: string | null;
     chamberAddress: string | null;
   };
   isPaused: boolean;
@@ -44,10 +54,7 @@ export interface QueueState {
   /** True when a staff password is configured (dashboard shows logout). */
   authEnabled: boolean;
   notice: { delayMinutes: number; message: string; updatedAt: string } | null;
-  nowServing: PatientDTO | null;
-  waiting: PatientDTO[];
-  finished: PatientDTO[];
-  counts: { total: number; waiting: number; done: number; noShow: number };
+  doctors: DoctorDTO[];
   own: PatientDTO | null;
 }
 
@@ -75,6 +82,37 @@ export async function getTodayDay(): Promise<Day> {
   });
 }
 
+/**
+ * All doctors, in display order. On the very first run (no doctors yet)
+ * the legacy single-doctor profile from Settings becomes Doctor #1 and
+ * any patients recorded before multi-doctor support are attached to
+ * them, so upgrading never loses the existing queue.
+ */
+export async function ensureDoctors(): Promise<Doctor[]> {
+  const existing = await prisma.doctor.findMany({
+    orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+  });
+  if (existing.length > 0) return existing;
+
+  const settings = await getSettings();
+  const doctor = await prisma.doctor.create({
+    data: {
+      name: settings.doctorName,
+      degrees: settings.doctorDegrees,
+      specialty: settings.doctorSpecialty,
+      experience: settings.doctorExperience,
+      photoUrl: settings.doctorPhotoUrl,
+      avgMinutesPerPatient: settings.avgMinutesPerPatient,
+      sortOrder: 0,
+    },
+  });
+  await prisma.patient.updateMany({
+    where: { doctorId: null },
+    data: { doctorId: doctor.id },
+  });
+  return [doctor];
+}
+
 type DayWithRelations = Day & {
   patients: Patient[];
   notice: Notice | null;
@@ -87,6 +125,7 @@ function toDTO(
 ): PatientDTO {
   return {
     id: patient.id,
+    doctorId: patient.doctorId,
     serial: patient.serial,
     name: patient.name,
     phone: patient.phone,
@@ -100,26 +139,24 @@ function toDTO(
   };
 }
 
-/**
- * Build the full queue state both pages render from.
- * Estimate rule: (people ahead × avg minutes per patient) + announced delay.
- */
-export function buildState(
-  settings: Settings,
-  day: DayWithRelations,
-  ownSerial?: number,
-): QueueState {
-  const avg = settings.avgMinutesPerPatient;
-  const delay = day.notice?.delayMinutes ?? 0;
+function isDTO(value: PatientDTO | undefined): value is PatientDTO {
+  return value !== undefined;
+}
 
-  const inRoom =
-    day.patients.find((p) => p.status === STATUS.IN_ROOM) ?? null;
-  const waiting = day.patients.filter((p) => p.status === STATUS.WAITING);
-  const finished = day.patients
+/** Build one doctor's queue DTO from the day's patients. */
+function buildDoctorQueue(
+  doctor: Doctor,
+  patients: Patient[],
+  delay: number,
+): { dto: DoctorDTO; dtoById: Map<string, PatientDTO> } {
+  const avg = doctor.avgMinutesPerPatient;
+  const mine = patients.filter((p) => p.doctorId === doctor.id);
+  const inRoom = mine.find((p) => p.status === STATUS.IN_ROOM) ?? null;
+  const waiting = mine.filter((p) => p.status === STATUS.WAITING);
+  const finished = mine
     .filter((p) => p.status === STATUS.DONE || p.status === STATUS.NO_SHOW)
     .sort(
-      (a, b) =>
-        (b.finishedAt?.getTime() ?? 0) - (a.finishedAt?.getTime() ?? 0),
+      (a, b) => (b.finishedAt?.getTime() ?? 0) - (a.finishedAt?.getTime() ?? 0),
     );
 
   const dtoById = new Map<string, PatientDTO>();
@@ -130,21 +167,60 @@ export function buildState(
   });
   finished.forEach((p) => dtoById.set(p.id, toDTO(p, null, null)));
 
-  const ownPatient =
-    ownSerial !== undefined
-      ? day.patients.find((p) => p.serial === ownSerial)
-      : undefined;
+  return {
+    dto: {
+      id: doctor.id,
+      name: doctor.name,
+      degrees: doctor.degrees,
+      specialty: doctor.specialty,
+      experience: doctor.experience,
+      photoUrl: doctor.photoUrl,
+      avgMinutesPerPatient: doctor.avgMinutesPerPatient,
+      nowServing: inRoom ? dtoById.get(inRoom.id) ?? null : null,
+      waiting: waiting.map((p) => dtoById.get(p.id)).filter(isDTO),
+      finished: finished.map((p) => dtoById.get(p.id)).filter(isDTO),
+      counts: {
+        total: mine.length,
+        waiting: waiting.length,
+        done: finished.filter((p) => p.status === STATUS.DONE).length,
+        noShow: finished.filter((p) => p.status === STATUS.NO_SHOW).length,
+      },
+    },
+    dtoById,
+  };
+}
+
+/**
+ * Build the full state both pages render from. Each doctor has an
+ * independent queue; the delay notice and pause/end stay chamber-wide.
+ * Estimate rule per doctor: (people ahead × that doctor's avg minutes)
+ * + announced delay.
+ */
+export function buildState(
+  settings: Settings,
+  doctors: Doctor[],
+  day: DayWithRelations,
+  own?: { doctorId: string; serial: number },
+): QueueState {
+  const delay = day.notice?.delayMinutes ?? 0;
+  const doctorDTOs: DoctorDTO[] = [];
+  let ownDTO: PatientDTO | null = null;
+
+  for (const doctor of doctors) {
+    const { dto, dtoById } = buildDoctorQueue(doctor, day.patients, delay);
+    doctorDTOs.push(dto);
+    if (own && own.doctorId === doctor.id) {
+      const found = day.patients.find(
+        (p) => p.doctorId === doctor.id && p.serial === own.serial,
+      );
+      if (found) ownDTO = dtoById.get(found.id) ?? null;
+    }
+  }
 
   return {
     date: day.date,
     settings: {
-      doctorName: settings.doctorName,
       chamberName: settings.chamberName,
-      avgMinutesPerPatient: settings.avgMinutesPerPatient,
-      doctorPhotoUrl: settings.doctorPhotoUrl,
-      doctorDegrees: settings.doctorDegrees,
-      doctorSpecialty: settings.doctorSpecialty,
-      doctorExperience: settings.doctorExperience,
       chamberAddress: settings.chamberAddress,
     },
     isPaused: day.isPaused,
@@ -157,26 +233,18 @@ export function buildState(
           updatedAt: day.notice.updatedAt.toISOString(),
         }
       : null,
-    nowServing: inRoom ? dtoById.get(inRoom.id) ?? null : null,
-    waiting: waiting.map((p) => dtoById.get(p.id)).filter(isDTO),
-    finished: finished.map((p) => dtoById.get(p.id)).filter(isDTO),
-    counts: {
-      total: day.patients.length,
-      waiting: waiting.length,
-      done: finished.filter((p) => p.status === STATUS.DONE).length,
-      noShow: finished.filter((p) => p.status === STATUS.NO_SHOW).length,
-    },
-    own: ownPatient ? dtoById.get(ownPatient.id) ?? null : null,
+    doctors: doctorDTOs,
+    own: ownDTO,
   };
 }
 
-function isDTO(value: PatientDTO | undefined): value is PatientDTO {
-  return value !== undefined;
-}
-
-/** Load settings + today with all relations and build the state DTO. */
-export async function getQueueState(ownSerial?: number): Promise<QueueState> {
+/** Load settings + doctors + today with all relations and build the DTO. */
+export async function getQueueState(own?: {
+  doctorId: string;
+  serial: number;
+}): Promise<QueueState> {
   const settings = await getSettings();
+  const doctors = await ensureDoctors();
   const today = await getTodayDay();
   const day = await prisma.day.findUniqueOrThrow({
     where: { id: today.id },
@@ -185,7 +253,7 @@ export async function getQueueState(ownSerial?: number): Promise<QueueState> {
       notice: true,
     },
   });
-  return buildState(settings, day, ownSerial);
+  return buildState(settings, doctors, day, own);
 }
 
 /** Throw a friendly error when the day cannot accept queue changes. */

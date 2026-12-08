@@ -34,6 +34,25 @@ model Settings {
   updatedAt            DateTime @updatedAt
 }
 
+/// A doctor of the chamber. A chamber can have many doctors; each
+/// doctor runs their own independent serial queue.
+/// The first doctor is auto-created from the legacy Settings profile
+/// fields on first run (see ensureDoctors in src/lib/queue.ts).
+model Doctor {
+  id                   String   @id @default(cuid())
+  name                 String
+  degrees              String?
+  specialty            String?
+  experience           String?
+  photoUrl             String?
+  avgMinutesPerPatient Int      @default(10)
+  sortOrder            Int      @default(0)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  patients Patient[]
+}
+
 /// One row per chamber day. The date is the Asia/Dhaka calendar date
 /// ("2026-12-08"), so the queue resets itself every new day while
 /// past days stay in the database as history.
@@ -57,6 +76,7 @@ model Day {
 model Patient {
   id         String    @id @default(cuid())
   dayId      String
+  doctorId   String?
   serial     Int
   sortOrder  Int
   name       String
@@ -69,10 +89,11 @@ model Patient {
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
 
-  day Day @relation(fields: [dayId], references: [id], onDelete: Cascade)
+  day    Day     @relation(fields: [dayId], references: [id], onDelete: Cascade)
+  doctor Doctor? @relation(fields: [doctorId], references: [id], onDelete: SetNull)
 
-  @@unique([dayId, serial])
-  @@index([dayId, status, sortOrder])
+  @@unique([dayId, doctorId, serial])
+  @@index([dayId, doctorId, status, sortOrder])
 }
 
 /// The day's delay announcement ("doctor is 30 minutes late").

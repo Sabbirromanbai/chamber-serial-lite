@@ -45,23 +45,14 @@ export default function HomePage() {
   });
 
   const settings = data?.settings;
-  const infoRows = settings
+  const infoRows = settings?.chamberAddress
     ? [
-        settings.chamberAddress
-          ? {
-              icon: <PinIcon className="h-5 w-5" />,
-              label: "ঠিকানা",
-              value: settings.chamberAddress,
-            }
-          : null,
-        settings.doctorExperience
-          ? {
-              icon: <AwardIcon className="h-5 w-5" />,
-              label: "অভিজ্ঞতা",
-              value: settings.doctorExperience,
-            }
-          : null,
-      ].filter((r): r is NonNullable<typeof r> => r !== null)
+        {
+          icon: <PinIcon className="h-5 w-5" />,
+          label: "ঠিকানা",
+          value: settings.chamberAddress,
+        },
+      ]
     : [];
 
   return (
@@ -100,15 +91,9 @@ export default function HomePage() {
               </>
             )}
           </h1>
-          {settings && (
+          {data && data.doctors.length > 0 && (
             <p className="bn-text mt-2 text-lg font-semibold text-emerald-800 dark:text-emerald-200">
-              {settings.doctorName}
-              {settings.doctorDegrees && (
-                <span className="font-medium text-emerald-900/60 dark:text-emerald-100/60">
-                  {" "}
-                  • {settings.doctorDegrees}
-                </span>
-              )}
+              {data.doctors.map((d) => d.name).join(" • ")}
             </p>
           )}
           <p className="bn-text mt-2.5 max-w-sm text-emerald-900/70 dark:text-emerald-100/70">
@@ -140,64 +125,78 @@ export default function HomePage() {
           </div>
         </motion.div>
 
-        {/* ── Doctor profile ─────────────────────────── */}
-        {data && (
-          <motion.div variants={item} className="mt-7">
-            <DoctorProfileCard settings={data.settings} />
+        {/* ── Doctors: profile card per doctor ────────── */}
+        {data &&
+          data.doctors.map((d) => (
+            <motion.div key={d.id} variants={item} className="mt-7">
+              <DoctorProfileCard
+                doctor={d}
+                chamberAddress={data.settings.chamberAddress}
+                compact
+              />
+            </motion.div>
+          ))}
+
+        {/* ── Live status strip (one per doctor) ──────── */}
+        {data ? (
+          data.doctors.map((d) => (
+            <motion.div key={d.id} variants={item} className="mt-4">
+              <section className="shadow-panel relative overflow-hidden rounded-[1.75rem] bg-gradient-to-br from-emerald-500 via-emerald-700 to-teal-950 p-5 text-white ring-1 ring-white/25">
+                <div className="dot-grid pointer-events-none absolute inset-0 opacity-50" aria-hidden />
+                <div
+                  className="animate-drift pointer-events-none absolute -right-10 -top-14 h-40 w-40 rounded-full bg-gold-400/30 blur-2xl"
+                  aria-hidden
+                />
+                <div className="relative flex items-center gap-4">
+                  <div className="min-w-0 flex-1">
+                    <p className="flex items-center gap-2 text-sm font-medium text-emerald-100">
+                      <LiveDot />
+                      {data.ended
+                        ? "আজকের চেম্বার শেষ"
+                        : `${d.name} — এখন চলছে`}
+                    </p>
+                    <p className="font-num scoreboard-num mt-0.5 text-6xl font-extrabold leading-none">
+                      {d.nowServing ? bn(d.nowServing.serial) : "—"}
+                    </p>
+                    <p className="bn-text mt-1.5 truncate text-emerald-100">
+                      {d.nowServing
+                        ? `${d.nowServing.name} এখন ভিতরে আছেন`
+                        : data.ended
+                          ? "আগামীকাল আবার দেখা হবে"
+                          : "এখনো কাউকে ডাকা হয়নি"}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 flex-col items-center gap-1 rounded-2xl bg-white/10 px-3.5 py-3 ring-1 ring-white/20 backdrop-blur">
+                    <UsersIcon className="h-6 w-6" />
+                    <span className="font-num text-2xl font-extrabold leading-none">
+                      {bn(d.waiting.length)}
+                    </span>
+                    <span className="text-xs font-medium text-emerald-100">
+                      জন অপেক্ষায়
+                    </span>
+                  </div>
+                </div>
+                <Link
+                  href={`/patient?doctor=${d.id}`}
+                  className="group relative mt-4 block"
+                >
+                  <motion.span
+                    whileTap={{ scale: 0.98 }}
+                    className="shadow-glow-gold font-display flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-gold-400 to-gold-500 py-3 text-lg font-extrabold text-amber-950 ring-1 ring-white/40 transition group-hover:brightness-105"
+                  >
+                    <HeartPulseIcon className="h-6 w-6" />
+                    লাইভ সিরিয়াল দেখুন
+                    <span className="font-num transition group-hover:translate-x-1">→</span>
+                  </motion.span>
+                </Link>
+              </section>
+            </motion.div>
+          ))
+        ) : (
+          <motion.div variants={item} className="mt-4">
+            <div className="shimmer relative h-44 overflow-hidden rounded-[1.75rem] bg-emerald-600/20 dark:bg-white/[0.07]" />
           </motion.div>
         )}
-
-        {/* ── Live status strip ──────────────────────── */}
-        <motion.div variants={item} className="mt-4">
-          {data ? (
-            <section className="shadow-panel relative overflow-hidden rounded-[1.75rem] bg-gradient-to-br from-emerald-500 via-emerald-700 to-teal-950 p-5 text-white ring-1 ring-white/25">
-              <div className="dot-grid pointer-events-none absolute inset-0 opacity-50" aria-hidden />
-              <div
-                className="animate-drift pointer-events-none absolute -right-10 -top-14 h-40 w-40 rounded-full bg-gold-400/30 blur-2xl"
-                aria-hidden
-              />
-              <div className="relative flex items-center gap-4">
-                <div className="min-w-0 flex-1">
-                  <p className="flex items-center gap-2 text-sm font-medium text-emerald-100">
-                    <LiveDot />
-                    {data.ended ? "আজকের চেম্বার শেষ" : "এখন চলছে"}
-                  </p>
-                  <p className="font-num scoreboard-num mt-0.5 text-6xl font-extrabold leading-none">
-                    {data.nowServing ? bn(data.nowServing.serial) : "—"}
-                  </p>
-                  <p className="bn-text mt-1.5 truncate text-emerald-100">
-                    {data.nowServing
-                      ? `${data.nowServing.name} এখন ভিতরে আছেন`
-                      : data.ended
-                        ? "আগামীকাল আবার দেখা হবে"
-                        : "এখনো কাউকে ডাকা হয়নি"}
-                  </p>
-                </div>
-                <div className="flex shrink-0 flex-col items-center gap-1 rounded-2xl bg-white/10 px-3.5 py-3 ring-1 ring-white/20 backdrop-blur">
-                  <UsersIcon className="h-6 w-6" />
-                  <span className="font-num text-2xl font-extrabold leading-none">
-                    {bn(data.waiting.length)}
-                  </span>
-                  <span className="text-xs font-medium text-emerald-100">
-                    জন অপেক্ষায়
-                  </span>
-                </div>
-              </div>
-              <Link href="/patient" className="group relative mt-4 block">
-                <motion.span
-                  whileTap={{ scale: 0.98 }}
-                  className="shadow-glow-gold font-display flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-gold-400 to-gold-500 py-3 text-lg font-extrabold text-amber-950 ring-1 ring-white/40 transition group-hover:brightness-105"
-                >
-                  <HeartPulseIcon className="h-6 w-6" />
-                  লাইভ সিরিয়াল দেখুন
-                  <span className="font-num transition group-hover:translate-x-1">→</span>
-                </motion.span>
-              </Link>
-            </section>
-          ) : (
-            <div className="shimmer relative h-44 overflow-hidden rounded-[1.75rem] bg-emerald-600/20 dark:bg-white/[0.07]" />
-          )}
-        </motion.div>
 
         {data?.notice && (
           <motion.div variants={item} className="mt-4">

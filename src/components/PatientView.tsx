@@ -37,8 +37,14 @@ const STORAGE_KEY = "csl-own-serial";
 const cardCls =
   "relative overflow-hidden rounded-[1.75rem] border border-white/50 bg-white/80 shadow-lift backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.07]";
 
+interface OwnSelection {
+  doctorId: string;
+  serial: number;
+}
+
 export default function PatientView() {
-  const [ownSerial, setOwnSerial] = useState<number | null>(null);
+  const [ownSel, setOwnSel] = useState<OwnSelection | null>(null);
+  const [doctorId, setDoctorId] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [loaded, setLoaded] = useState(false);
   // Name-search results: null = no search yet, [] = no match,
@@ -46,30 +52,65 @@ export default function PatientView() {
   const [matches, setMatches] = useState<PatientDTO[] | null>(null);
   const [searchedName, setSearchedName] = useState("");
 
-  // Remember the patient's serial on this device.
+  // Remember the patient's doctor + serial on this device. A ?doctor=
+  // link (e.g. from the homepage) preselects that doctor.
   useEffect(() => {
+    const fromUrl = new URLSearchParams(window.location.search).get("doctor");
+    if (fromUrl) setDoctorId(fromUrl);
     const saved = window.localStorage.getItem(STORAGE_KEY);
     if (saved) {
-      const n = Number(saved);
-      if (Number.isInteger(n) && n > 0) setOwnSerial(n);
+      try {
+        const parsed = JSON.parse(saved) as Partial<OwnSelection>;
+        if (
+          typeof parsed.doctorId === "string" &&
+          typeof parsed.serial === "number" &&
+          Number.isInteger(parsed.serial) &&
+          parsed.serial > 0
+        ) {
+          setOwnSel({ doctorId: parsed.doctorId, serial: parsed.serial });
+          setDoctorId(parsed.doctorId);
+        }
+      } catch {
+        // Older builds stored a bare serial number — ignore it.
+      }
     }
     setLoaded(true);
   }, []);
 
   const { data, error } = useSWR<QueueState>(
     loaded
-      ? ownSerial
-        ? `/api/state?serial=${ownSerial}`
+      ? ownSel
+        ? `/api/state?doctor=${ownSel.doctorId}&serial=${ownSel.serial}`
         : "/api/state"
       : null,
     fetcher,
     { refreshInterval: 4000 },
   );
 
+  // The doctor whose queue is on screen (chosen, remembered, or first).
+  const doctor =
+    data?.doctors.find((d) => d.id === (ownSel?.doctorId ?? doctorId)) ??
+    data?.doctors[0] ??
+    null;
+  const ownSerial =
+    ownSel && doctor && ownSel.doctorId === doctor.id ? ownSel.serial : null;
+
   function chooseSerial(n: number) {
-    setOwnSerial(n);
+    if (!doctor) return;
+    const sel = { doctorId: doctor.id, serial: n };
+    setOwnSel(sel);
     setMatches(null);
-    window.localStorage.setItem(STORAGE_KEY, String(n));
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(sel));
+  }
+
+  function selectDoctor(id: string) {
+    setDoctorId(id);
+    setMatches(null);
+    setInput("");
+    if (ownSel && ownSel.doctorId !== id) {
+      setOwnSel(null);
+      window.localStorage.removeItem(STORAGE_KEY);
+    }
   }
 
   /**
@@ -81,15 +122,15 @@ export default function PatientView() {
    */
   function handleSearch(e: React.FormEvent) {
     e.preventDefault();
-    if (!data) return;
+    if (!data || !doctor) return;
     const serial = parseSerialQuery(input);
     if (serial !== null) {
       chooseSerial(serial);
       return;
     }
     const candidates = [
-      ...(data.nowServing ? [data.nowServing] : []),
-      ...data.waiting,
+      ...(doctor.nowServing ? [doctor.nowServing] : []),
+      ...doctor.waiting,
     ];
     const found = findNameMatches(candidates, input);
     if (found.length === 1) {
@@ -101,7 +142,7 @@ export default function PatientView() {
   }
 
   function clearSerial() {
-    setOwnSerial(null);
+    setOwnSel(null);
     setInput("");
     setMatches(null);
     window.localStorage.removeItem(STORAGE_KEY);
@@ -131,13 +172,43 @@ export default function PatientView() {
   }
 
   const own = data.own;
-  const nextThree = data.waiting.slice(0, 3);
+  if (!doctor) return null;
+  const nextThree = doctor.waiting.slice(0, 3);
 
   return (
     <div className="mx-auto w-full max-w-md px-3 pb-16 sm:px-4">
+      {/* ── Doctor chooser (only when the chamber has 2+) ── */}
+      {data.doctors.length > 1 && (
+        <div className="mt-3 flex flex-wrap gap-2" role="tablist" aria-label="ডাক্তার বেছে নিন">
+          {data.doctors.map((d) => (
+            <button
+              key={d.id}
+              role="tab"
+              aria-selected={d.id === doctor.id}
+              onClick={() => selectDoctor(d.id)}
+              className={`font-display rounded-full px-4 py-2 text-sm font-bold ring-1 transition ${
+                d.id === doctor.id
+                  ? "bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-glow ring-white/30"
+                  : "bg-white/70 text-emerald-800 ring-emerald-900/10 backdrop-blur hover:bg-white dark:bg-white/10 dark:text-emerald-100 dark:ring-white/15"
+              }`}
+            >
+              {d.name}
+              {d.specialty && (
+                <span className="bn-text ml-1.5 text-xs font-semibold opacity-80">
+                  • {d.specialty}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* ── Doctor profile ──────────────────────────── */}
       <div className="mt-3">
-        <DoctorProfileCard settings={data.settings} />
+        <DoctorProfileCard
+          doctor={doctor}
+          chamberAddress={data.settings.chamberAddress}
+        />
       </div>
 
       {/* ── Hero: now serving ─────────────────────────── */}
@@ -159,19 +230,19 @@ export default function PatientView() {
             {data.settings.chamberName}
           </p>
           <p className="bn-text text-sm text-emerald-100">
-            {data.settings.doctorName}
+            {doctor.name}
           </p>
           <div className="mt-2.5 inline-flex items-center justify-center gap-2 rounded-full bg-black/20 px-3 py-1 text-xs font-medium text-emerald-50 ring-1 ring-white/20 backdrop-blur">
             <LiveDot />
             <span>লাইভ আপডেট • {dhakaTodayPretty()}</span>
           </div>
           <div className="mt-2">
-            <GiantSerial serial={data.nowServing?.serial ?? null} />
+            <GiantSerial serial={doctor.nowServing?.serial ?? null} />
           </div>
-          {data.nowServing && (
+          {doctor.nowServing && (
             <p className="bn-text mt-1.5 inline-flex items-center gap-1.5 font-medium text-emerald-100">
               <HeartPulseIcon className="h-5 w-5 shrink-0" />
-              {data.nowServing.name} এখন ভিতরে আছেন
+              {doctor.nowServing.name} এখন ভিতরে আছেন
             </p>
           )}
           {nextThree.length > 0 && (
@@ -393,7 +464,7 @@ export default function PatientView() {
                     <ClockIcon className="h-5 w-5 shrink-0" />
                     আপনার আগে আর{" "}
                     <span className="font-num font-extrabold">
-                      {bn((own.position ?? 1) - 1 + (data.nowServing ? 1 : 0))}
+                      {bn((own.position ?? 1) - 1 + (doctor.nowServing ? 1 : 0))}
                     </span>{" "}
                     জন আছেন
                   </p>
@@ -452,11 +523,11 @@ export default function PatientView() {
             <h2 className="font-display text-lg font-bold">
               অপেক্ষার তালিকা{" "}
               <span className="font-num text-emerald-600 dark:text-emerald-400">
-                ({bn(data.waiting.length)})
+                ({bn(doctor.waiting.length)})
               </span>
             </h2>
           </div>
-          {data.waiting.length === 0 ? (
+          {doctor.waiting.length === 0 ? (
             <EmptyState
               icon={<HourglassIcon className="h-8 w-8" />}
               title="এখন কেউ অপেক্ষায় নেই।"
@@ -465,7 +536,7 @@ export default function PatientView() {
           ) : (
             <ul className="mt-3.5 space-y-2">
               <AnimatePresence initial={false}>
-                {data.waiting.map((p) => (
+                {doctor.waiting.map((p) => (
                   <WaitingRow
                     key={p.id}
                     patient={p}

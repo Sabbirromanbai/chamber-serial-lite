@@ -34,3 +34,63 @@ export function asInt(value: unknown): number | null {
         : NaN;
   return Number.isInteger(n) ? n : null;
 }
+
+/**
+ * Optional profile text: a missing key keeps the stored value
+ * (undefined), an empty string clears it (null), otherwise the
+ * trimmed text is kept.
+ */
+export function optionalText(
+  body: Record<string, unknown>,
+  key: string,
+  maxLength: number,
+  label: string,
+): string | null | undefined {
+  if (!(key in body)) return undefined;
+  const value = asString(body[key]);
+  if (value.length > maxLength)
+    throw new Error(`${label} সর্বোচ্চ ${maxLength} অক্ষরের হতে পারবে।`);
+  return value === "" ? null : value;
+}
+
+export interface DoctorFields {
+  name?: string;
+  avgMinutesPerPatient?: number;
+  degrees?: string | null;
+  specialty?: string | null;
+  experience?: string | null;
+  photoUrl?: string | null;
+}
+
+/** Validate doctor profile fields from a request body. */
+export function parseDoctorFields(
+  body: Record<string, unknown>,
+  requireCore: boolean,
+): DoctorFields {
+  const out: DoctorFields = {};
+  if ("name" in body || requireCore) {
+    const name = asString(body.name);
+    if (!name || name.length > 80)
+      throw new Error("ডাক্তারের নাম ঠিক করে লিখুন।");
+    out.name = name;
+  }
+  if ("avgMinutesPerPatient" in body || requireCore) {
+    const avg = asInt(body.avgMinutesPerPatient);
+    if (avg === null || avg < 1 || avg > 120)
+      throw new Error("প্রতি রোগীর সময় ১–১২০ মিনিটের মধ্যে হতে হবে।");
+    out.avgMinutesPerPatient = avg;
+  }
+  const photoUrl = optionalText(body, "photoUrl", 500, "ছবির লিংক");
+  if (photoUrl !== undefined) {
+    if (photoUrl !== null && !/^https?:\/\/.+/i.test(photoUrl))
+      throw new Error("ছবির লিংকটি http:// বা https:// দিয়ে শুরু হতে হবে।");
+    out.photoUrl = photoUrl;
+  }
+  const degrees = optionalText(body, "degrees", 160, "ডিগ্রি");
+  if (degrees !== undefined) out.degrees = degrees;
+  const specialty = optionalText(body, "specialty", 120, "বিশেষজ্ঞতা");
+  if (specialty !== undefined) out.specialty = specialty;
+  const experience = optionalText(body, "experience", 80, "অভিজ্ঞতা");
+  if (experience !== undefined) out.experience = experience;
+  return out;
+}

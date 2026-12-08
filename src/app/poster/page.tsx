@@ -100,13 +100,7 @@ export default function PosterPage() {
             {data?.settings.chamberName ?? "আমার চেম্বার"}
           </h1>
           <p className="bn-text mt-1 text-lg font-semibold text-emerald-800">
-            {data?.settings.doctorName ?? ""}
-            {data?.settings.doctorSpecialty && (
-              <span className="text-coral-600">
-                {" "}
-                • {data.settings.doctorSpecialty}
-              </span>
-            )}
+            {data?.doctors.map((d) => d.name).join(" • ") ?? ""}
           </p>
           <span className="mt-3 inline-flex items-center gap-2 rounded-full bg-emerald-600/10 px-3.5 py-1.5 text-sm font-semibold text-emerald-800 ring-1 ring-emerald-600/15">
             <LiveDot /> লাইভ সিরিয়াল

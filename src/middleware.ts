@@ -14,6 +14,7 @@ const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 const PROTECTED_API_PREFIXES = [
   "/api/settings",
+  "/api/doctors",
   "/api/patients",
   "/api/call-next",
   "/api/notice",

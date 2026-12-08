@@ -4,14 +4,21 @@ import { errorResponse } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 
-/** Full queue state. Optional ?serial=12 adds the caller's own position. */
+/**
+ * Full queue state for every doctor.
+ * Optional ?doctor=<id>&serial=12 adds that patient's own position.
+ */
 export async function GET(request: Request) {
   try {
-    const raw = new URL(request.url).searchParams.get("serial");
-    const serial = raw ? Number(raw) : undefined;
-    const state = await getQueueState(
-      serial !== undefined && Number.isInteger(serial) ? serial : undefined,
-    );
+    const params = new URL(request.url).searchParams;
+    const rawSerial = params.get("serial");
+    const doctorId = params.get("doctor");
+    const serial = rawSerial ? Number(rawSerial) : undefined;
+    const own =
+      doctorId && serial !== undefined && Number.isInteger(serial)
+        ? { doctorId, serial }
+        : undefined;
+    const state = await getQueueState(own);
     return NextResponse.json(state);
   } catch (err) {
     return errorResponse(err, 500);

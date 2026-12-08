@@ -38,9 +38,9 @@ export async function POST(
         data: { status: STATUS.NO_SHOW, finishedAt: now },
       });
     } else {
-      // Requeue: keep the serial number, move to the back of the line.
+      // Requeue: keep the serial, move to the back of their doctor's line.
       const max = await prisma.patient.aggregate({
-        where: { dayId: patient.dayId },
+        where: { dayId: patient.dayId, doctorId: patient.doctorId },
         _max: { sortOrder: true },
       });
       await prisma.patient.update({

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { AnimatePresence, motion } from "framer-motion";
-import type { QueueState } from "@/lib/queue";
+import type { DoctorDTO, QueueState } from "@/lib/queue";
 import { fetcher, sendJson } from "@/lib/client";
 import { bn, dhakaTodayPretty, formatTime } from "@/lib/format";
 import { normalizeDigits } from "@/lib/search";
@@ -68,18 +68,25 @@ export default function Dashboard() {
   const [actionError, setActionError] = useState<string>("");
   const [copied, setCopied] = useState(false);
 
-  // Settings form (filled once when data first arrives)
-  const [doctorName, setDoctorName] = useState("");
+  // Chamber settings form (filled once when data first arrives)
   const [chamberName, setChamberName] = useState("");
-  const [avgMinutes, setAvgMinutes] = useState("10");
-  const [doctorPhotoUrl, setDoctorPhotoUrl] = useState("");
-  const [doctorDegrees, setDoctorDegrees] = useState("");
-  const [doctorSpecialty, setDoctorSpecialty] = useState("");
-  const [doctorExperience, setDoctorExperience] = useState("");
   const [chamberAddress, setChamberAddress] = useState("");
   const settingsInit = useRef(false);
   const [toast, setToast] = useState("");
   const toastTimer = useRef<number | undefined>(undefined);
+
+  // Which doctor's queue is on screen
+  const [selectedDoctorId, setSelectedDoctorId] = useState<string | null>(
+    null,
+  );
+
+  // Add-doctor form
+  const [newDocName, setNewDocName] = useState("");
+  const [newDocDegrees, setNewDocDegrees] = useState("");
+  const [newDocSpecialty, setNewDocSpecialty] = useState("");
+  const [newDocExperience, setNewDocExperience] = useState("");
+  const [newDocPhotoUrl, setNewDocPhotoUrl] = useState("");
+  const [newDocAvg, setNewDocAvg] = useState("10");
 
   /** Small top toast — the dashboard's standard success feedback. */
   function showToast(message: string) {
@@ -103,13 +110,7 @@ export default function Dashboard() {
   useEffect(() => {
     if (data && !settingsInit.current) {
       settingsInit.current = true;
-      setDoctorName(data.settings.doctorName);
       setChamberName(data.settings.chamberName);
-      setAvgMinutes(String(data.settings.avgMinutesPerPatient));
-      setDoctorPhotoUrl(data.settings.doctorPhotoUrl ?? "");
-      setDoctorDegrees(data.settings.doctorDegrees ?? "");
-      setDoctorSpecialty(data.settings.doctorSpecialty ?? "");
-      setDoctorExperience(data.settings.doctorExperience ?? "");
       setChamberAddress(data.settings.chamberAddress ?? "");
     }
     if (data?.notice && !noticeInit.current) {
@@ -141,27 +142,47 @@ export default function Dashboard() {
     setActionError("");
     try {
       const next = await sendJson("/api/settings", "PUT", {
-        doctorName,
         chamberName,
-        avgMinutesPerPatient: Number(avgMinutes),
-        doctorPhotoUrl,
-        doctorDegrees,
-        doctorSpecialty,
-        doctorExperience,
         chamberAddress,
       });
       await mutate(next, { revalidate: false });
       // Saved — reset every input box, as the staff expect after a save.
       // The saved values come back into the boxes on the next page load.
-      setDoctorName("");
       setChamberName("");
-      setAvgMinutes("10");
-      setDoctorPhotoUrl("");
-      setDoctorDegrees("");
-      setDoctorSpecialty("");
-      setDoctorExperience("");
       setChamberAddress("");
       showToast("চেম্বারের তথ্য সেভ হয়েছে।");
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "কাজটি করা যায়নি।",
+      );
+    } finally {
+      setBusy("");
+    }
+  }
+
+  /** Add a new doctor, then jump straight to their (empty) queue. */
+  async function addDoctor() {
+    setBusy("add-doctor");
+    setActionError("");
+    try {
+      const next = await sendJson("/api/doctors", "POST", {
+        name: newDocName,
+        degrees: newDocDegrees,
+        specialty: newDocSpecialty,
+        experience: newDocExperience,
+        photoUrl: newDocPhotoUrl,
+        avgMinutesPerPatient: Number(newDocAvg),
+      });
+      await mutate(next, { revalidate: false });
+      const created = next.doctors[next.doctors.length - 1];
+      if (created) setSelectedDoctorId(created.id);
+      setNewDocName("");
+      setNewDocDegrees("");
+      setNewDocSpecialty("");
+      setNewDocExperience("");
+      setNewDocPhotoUrl("");
+      setNewDocAvg("10");
+      showToast("নতুন ডাক্তার যোগ হয়েছে।");
     } catch (err) {
       setActionError(
         err instanceof Error ? err.message : "কাজটি করা যায়নি।",
@@ -210,13 +231,17 @@ export default function Dashboard() {
     );
   }
 
+  // The doctor whose queue is on screen (selected tab, else the first).
+  const doctor =
+    data.doctors.find((d) => d.id === selectedDoctorId) ?? data.doctors[0];
+
   const summaryText = [
     `📋 ${data.settings.chamberName} — দিনের হিসাব`,
-    `${data.settings.doctorName}`,
-    `মোট রোগী: ${bn(data.counts.total)} জন`,
-    `দেখানো হয়েছে: ${bn(data.counts.done)} জন`,
-    `আসেননি: ${bn(data.counts.noShow)} জন`,
-    `অপেক্ষায় ছিলেন: ${bn(data.counts.waiting)} জন`,
+    `${doctor.name}`,
+    `মোট রোগী: ${bn(doctor.counts.total)} জন`,
+    `দেখানো হয়েছে: ${bn(doctor.counts.done)} জন`,
+    `আসেননি: ${bn(doctor.counts.noShow)} জন`,
+    `অপেক্ষায় ছিলেন: ${bn(doctor.counts.waiting)} জন`,
   ].join("\n");
 
   async function copySummary() {
@@ -286,7 +311,8 @@ export default function Dashboard() {
                 {data.settings.chamberName}
               </h1>
               <p className="bn-text truncate text-emerald-100">
-                {data.settings.doctorName}
+                {doctor.name}
+                {doctor.specialty && <> • {doctor.specialty}</>}
               </p>
             </div>
           </div>
@@ -294,30 +320,63 @@ export default function Dashboard() {
             <StatTile
               icon={<UsersIcon className="h-6 w-6" />}
               label="মোট রোগী"
-              value={data.counts.total}
+              value={doctor.counts.total}
               delay={0.05}
             />
             <StatTile
               icon={<HourglassIcon className="h-6 w-6" />}
               label="অপেক্ষায়"
-              value={data.counts.waiting}
+              value={doctor.counts.waiting}
               delay={0.12}
             />
             <StatTile
               icon={<CheckIcon className="h-6 w-6" />}
               label="দেখানো শেষ"
-              value={data.counts.done}
+              value={doctor.counts.done}
               delay={0.19}
             />
             <StatTile
               icon={<XIcon className="h-6 w-6" />}
               label="আসেননি"
-              value={data.counts.noShow}
+              value={doctor.counts.noShow}
               delay={0.26}
             />
           </div>
         </div>
       </motion.header>
+
+      {/* ── Doctor tabs — each doctor has their own queue ── */}
+      <div
+        className="mt-4 flex flex-wrap gap-2"
+        role="tablist"
+        aria-label="ডাক্তার বেছে নিন"
+      >
+        {data.doctors.map((d) => (
+          <button
+            key={d.id}
+            role="tab"
+            aria-selected={d.id === doctor.id}
+            onClick={() => setSelectedDoctorId(d.id)}
+            className={`font-display inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-bold ring-1 transition ${
+              d.id === doctor.id
+                ? "bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-glow ring-white/30"
+                : "bg-white/70 text-emerald-800 ring-emerald-900/10 backdrop-blur hover:bg-white dark:bg-white/10 dark:text-emerald-100 dark:ring-white/15"
+            }`}
+          >
+            <StethoscopeIcon className="h-4 w-4" />
+            {d.name}
+            <span
+              className={`font-num rounded-full px-2 py-0.5 text-xs font-extrabold ${
+                d.id === doctor.id
+                  ? "bg-white/20 text-white"
+                  : "bg-emerald-600/10 text-emerald-700 dark:text-emerald-200"
+              }`}
+            >
+              {bn(d.counts.waiting)} অপেক্ষায়
+            </span>
+          </button>
+        ))}
+      </div>
 
       {data.isPaused && (
         <Banner
@@ -347,28 +406,28 @@ export default function Dashboard() {
         {/* ── Left: queue control ─────────────────────── */}
         <div className="space-y-4 md:col-span-3">
           <section className={cardCls}>
-            {data.nowServing ? (
+            {doctor.nowServing ? (
               <div className="flex items-center gap-3">
                 <motion.span
-                  key={data.nowServing.id}
+                  key={doctor.nowServing.id}
                   initial={{ scale: 0.6, rotate: -6 }}
                   animate={{ scale: 1, rotate: 0 }}
                   transition={{ type: "spring", stiffness: 260, damping: 15 }}
                   className="font-num shadow-glow-coral flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-coral-400 to-coral-600 text-2xl font-extrabold text-white ring-1 ring-white/40"
                 >
-                  {bn(data.nowServing.serial)}
+                  {bn(doctor.nowServing.serial)}
                 </motion.span>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-lg font-bold">
-                    {data.nowServing.name}
+                    {doctor.nowServing.name}
                   </p>
                   <p className="bn-text text-sm text-emerald-900/60 dark:text-emerald-100/60">
-                    ভিতরে আছেন • ডাকা হয়েছে {formatTime(data.nowServing.calledAt)}
-                    {data.nowServing.reason && (
-                      <> • {data.nowServing.reason}</>
+                    ভিতরে আছেন • ডাকা হয়েছে {formatTime(doctor.nowServing.calledAt)}
+                    {doctor.nowServing.reason && (
+                      <> • {doctor.nowServing.reason}</>
                     )}
-                    {data.nowServing.age !== null && (
-                      <> • বয়স {bn(data.nowServing.age)}</>
+                    {doctor.nowServing.age !== null && (
+                      <> • বয়স {bn(doctor.nowServing.age)}</>
                     )}
                   </p>
                 </div>
@@ -388,10 +447,12 @@ export default function Dashboard() {
                 busy !== "" ||
                 data.isPaused ||
                 data.ended ||
-                (!data.nowServing && data.waiting.length === 0)
+                (!doctor.nowServing && doctor.waiting.length === 0)
               }
               onClick={() =>
-                void run("call", () => sendJson("/api/call-next", "POST", {}))
+                void run("call", () =>
+                  sendJson("/api/call-next", "POST", { doctorId: doctor.id }),
+                )
               }
               className="font-display shadow-glow mt-4 inline-flex w-full items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-emerald-500 via-emerald-600 to-teal-600 py-4 text-xl font-extrabold text-white ring-1 ring-white/30 transition enabled:hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
             >
@@ -399,16 +460,16 @@ export default function Dashboard() {
               {busy === "call" ? "ডাকা হচ্ছে…" : "পরের জনকে ডাকুন"}
             </motion.button>
 
-            {data.nowServing && (
+            {doctor.nowServing && (
               <div className="mt-3 flex gap-2">
                 <ActionButton
                   label="হয়ে গেছে"
                   icon={<CheckIcon className="h-5 w-5" />}
                   tone="emerald"
-                  busy={busy === `done-${data.nowServing.id}`}
+                  busy={busy === `done-${doctor.nowServing.id}`}
                   onClick={() =>
-                    void run(`done-${data.nowServing!.id}`, () =>
-                      sendJson(`/api/patients/${data.nowServing!.id}`, "POST", {
+                    void run(`done-${doctor.nowServing!.id}`, () =>
+                      sendJson(`/api/patients/${doctor.nowServing!.id}`, "POST", {
                         action: "done",
                       }),
                     )
@@ -418,10 +479,10 @@ export default function Dashboard() {
                   label="আসেননি"
                   icon={<XIcon className="h-5 w-5" />}
                   tone="coral"
-                  busy={busy === `noshow-${data.nowServing.id}`}
+                  busy={busy === `noshow-${doctor.nowServing.id}`}
                   onClick={() =>
-                    void run(`noshow-${data.nowServing!.id}`, () =>
-                      sendJson(`/api/patients/${data.nowServing!.id}`, "POST", {
+                    void run(`noshow-${doctor.nowServing!.id}`, () =>
+                      sendJson(`/api/patients/${doctor.nowServing!.id}`, "POST", {
                         action: "no-show",
                       }),
                     )
@@ -431,10 +492,10 @@ export default function Dashboard() {
                   label="পেছনে দিন"
                   icon={<RequeueIcon className="h-5 w-5" />}
                   tone="gold"
-                  busy={busy === `requeue-${data.nowServing.id}`}
+                  busy={busy === `requeue-${doctor.nowServing.id}`}
                   onClick={() =>
-                    void run(`requeue-${data.nowServing!.id}`, () =>
-                      sendJson(`/api/patients/${data.nowServing!.id}`, "POST", {
+                    void run(`requeue-${doctor.nowServing!.id}`, () =>
+                      sendJson(`/api/patients/${doctor.nowServing!.id}`, "POST", {
                         action: "requeue",
                       }),
                     )
@@ -452,11 +513,11 @@ export default function Dashboard() {
               <h2 className="font-display text-lg font-bold">
                 অপেক্ষার তালিকা{" "}
                 <span className="font-num text-emerald-600 dark:text-emerald-400">
-                  ({bn(data.waiting.length)})
+                  ({bn(doctor.waiting.length)})
                 </span>
               </h2>
             </div>
-            {data.waiting.length === 0 ? (
+            {doctor.waiting.length === 0 ? (
               <EmptyState
                 icon={<HourglassIcon className="h-8 w-8" />}
                 title="এখন কেউ অপেক্ষায় নেই।"
@@ -465,7 +526,7 @@ export default function Dashboard() {
             ) : (
               <ul className="mt-3.5 space-y-2">
                 <AnimatePresence initial={false}>
-                  {data.waiting.map((p) => (
+                  {doctor.waiting.map((p) => (
                     <WaitingRow key={p.id} patient={p} showDetails>
                       <span className="flex shrink-0 gap-1">
                         <MiniButton
@@ -508,14 +569,14 @@ export default function Dashboard() {
               </ul>
             )}
 
-            {data.finished.length > 0 && (
+            {doctor.finished.length > 0 && (
               <>
                 <h3 className="font-display mt-5 flex items-center gap-2 text-base font-bold">
                   <CheckIcon className="h-5 w-5" />
                   শেষ হয়েছে
                 </h3>
                 <ul className="mt-2 space-y-1.5">
-                  {data.finished.map((p) => (
+                  {doctor.finished.map((p) => (
                     <li
                       key={p.id}
                       className="flex items-center gap-2 text-sm opacity-80"
@@ -540,15 +601,21 @@ export default function Dashboard() {
               <IconBadge tone="emerald" size="sm">
                 <UserPlusIcon className="h-5 w-5" />
               </IconBadge>
-              <h2 className="font-display text-lg font-bold">নতুন রোগী</h2>
+              <h2 className="font-display text-lg font-bold">
+                নতুন রোগী{" "}
+                <span className="bn-text text-sm font-semibold text-emerald-700 dark:text-emerald-300">
+                  — {doctor.name}
+                </span>
+              </h2>
             </div>
             <form
               className="mt-3.5 space-y-2.5"
               onSubmit={(e) => {
                 e.preventDefault();
-                const before = data.counts.total;
+                const before = doctor.counts.total;
                 void run("add", async () => {
                   const next = await sendJson("/api/patients", "POST", {
+                    doctorId: doctor.id,
                     name: patientName,
                     phone: patientPhone,
                     reason: patientReason,
@@ -557,12 +624,15 @@ export default function Dashboard() {
                         ? undefined
                         : Number(normalizeDigits(patientAge)),
                   });
-                  const added = next.waiting[next.waiting.length - 1];
-                  const inRoomSerial = next.nowServing?.serial;
+                  const nd =
+                    next.doctors.find((d) => d.id === doctor.id) ??
+                    next.doctors[0];
+                  const added = nd.waiting[nd.waiting.length - 1];
+                  const inRoomSerial = nd.nowServing?.serial;
                   setLastAdded(
-                    next.counts.total > before
+                    nd.counts.total > before
                       ? Math.max(
-                          ...next.waiting.map((w) => w.serial),
+                          ...nd.waiting.map((w) => w.serial),
                           inRoomSerial ?? 0,
                           added?.serial ?? 0,
                         )
@@ -753,18 +823,6 @@ export default function Dashboard() {
             >
               <div>
                 <label className={labelCls}>
-                  <StethoscopeIcon />
-                  ডাক্তারের নাম
-                </label>
-                <input
-                  className={inputCls}
-                  value={doctorName}
-                  onChange={(e) => setDoctorName(e.target.value)}
-                  required
-                />
-              </div>
-              <div>
-                <label className={labelCls}>
                   <PinIcon />
                   চেম্বারের নাম
                 </label>
@@ -773,77 +831,6 @@ export default function Dashboard() {
                   value={chamberName}
                   onChange={(e) => setChamberName(e.target.value)}
                   required
-                />
-              </div>
-              <div>
-                <label className={labelCls}>
-                  <HourglassIcon />
-                  প্রতি রোগী গড়ে কত মিনিট?
-                </label>
-                <input
-                  className={`${inputCls} font-num`}
-                  type="number"
-                  min={1}
-                  max={120}
-                  value={avgMinutes}
-                  onChange={(e) => setAvgMinutes(e.target.value)}
-                  required
-                />
-              </div>
-
-              <div className="border-t border-dashed border-emerald-900/10 pt-3 dark:border-white/10">
-                <p className="bn-text flex items-center gap-1.5 text-sm font-bold text-emerald-800 dark:text-emerald-200">
-                  <StethoscopeIcon className="h-[1.05rem] w-[1.05rem]" />
-                  ডাক্তারের প্রোফাইল (রোগীরা দেখবেন)
-                </p>
-              </div>
-              <div>
-                <label className={labelCls}>
-                  <GradCapIcon />
-                  ডিগ্রি / যোগ্যতা
-                </label>
-                <input
-                  className={inputCls}
-                  placeholder="যেমন: MBBS, FCPS (মেডিসিন)"
-                  value={doctorDegrees}
-                  onChange={(e) => setDoctorDegrees(e.target.value)}
-                />
-              </div>
-              <div>
-                <label className={labelCls}>
-                  <CrossBadgeIcon />
-                  বিশেষজ্ঞতা
-                </label>
-                <input
-                  className={inputCls}
-                  placeholder="যেমন: মেডিসিন বিশেষজ্ঞ"
-                  value={doctorSpecialty}
-                  onChange={(e) => setDoctorSpecialty(e.target.value)}
-                />
-              </div>
-              <div>
-                <label className={labelCls}>
-                  <AwardIcon />
-                  অভিজ্ঞতা
-                </label>
-                <input
-                  className={inputCls}
-                  placeholder="যেমন: ১২ বছরের অভিজ্ঞতা"
-                  value={doctorExperience}
-                  onChange={(e) => setDoctorExperience(e.target.value)}
-                />
-              </div>
-              <div>
-                <label className={labelCls}>
-                  <PinIcon />
-                  ডাক্তারের ছবির লিংক (URL)
-                </label>
-                <input
-                  className={inputCls}
-                  placeholder="https://… (না দিলে placeholder avatar দেখাবে)"
-                  value={doctorPhotoUrl}
-                  onChange={(e) => setDoctorPhotoUrl(e.target.value)}
-                  inputMode="url"
                 />
               </div>
               <div>
@@ -870,6 +857,135 @@ export default function Dashboard() {
                 {busy === "settings" ? "সেভ হচ্ছে…" : "সেভ করুন"}
               </motion.button>
             </form>
+          </section>
+
+          <section className={cardCls}>
+            <div className="flex items-center gap-3">
+              <IconBadge tone="emerald" size="sm">
+                <StethoscopeIcon className="h-5 w-5" />
+              </IconBadge>
+              <h2 className="font-display text-lg font-bold">ডাক্তারগণ</h2>
+            </div>
+            <p className="bn-text mt-2 text-sm text-emerald-900/60 dark:text-emerald-100/60">
+              প্রতিটা ডাক্তারের নিজের আলাদা সিরিয়াল চলবে। প্রোফাইল বদলাতে
+              নিচের ফর্মে সেভ করুন।
+            </p>
+            <div className="mt-3.5 space-y-4">
+              {data.doctors.map((d) => (
+                <DoctorEditForm
+                  key={d.id}
+                  doctor={d}
+                  canDelete={data.doctors.length > 1}
+                  onResult={async (next) => {
+                    await mutate(next, { revalidate: false });
+                  }}
+                  onError={setActionError}
+                  notify={showToast}
+                />
+              ))}
+            </div>
+
+            <div className="mt-5 border-t border-dashed border-emerald-900/10 pt-4 dark:border-white/10">
+              <p className="bn-text flex items-center gap-1.5 text-sm font-bold text-emerald-800 dark:text-emerald-200">
+                <UserPlusIcon className="h-[1.05rem] w-[1.05rem]" />
+                নতুন ডাক্তার যোগ করুন
+              </p>
+              <form
+                className="mt-3 space-y-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void addDoctor();
+                }}
+              >
+                <div>
+                  <label className={labelCls}>
+                    <StethoscopeIcon />
+                    ডাক্তারের নাম *
+                  </label>
+                  <input
+                    className={inputCls}
+                    placeholder="যেমন: ডা. করিম উদ্দিন"
+                    value={newDocName}
+                    onChange={(e) => setNewDocName(e.target.value)}
+                    required
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>
+                    <GradCapIcon />
+                    ডিগ্রি / যোগ্যতা
+                  </label>
+                  <input
+                    className={inputCls}
+                    placeholder="যেমন: MBBS, FCPS (মেডিসিন)"
+                    value={newDocDegrees}
+                    onChange={(e) => setNewDocDegrees(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>
+                    <CrossBadgeIcon />
+                    বিশেষজ্ঞতা
+                  </label>
+                  <input
+                    className={inputCls}
+                    placeholder="যেমন: মেডিসিন বিশেষজ্ঞ"
+                    value={newDocSpecialty}
+                    onChange={(e) => setNewDocSpecialty(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>
+                    <AwardIcon />
+                    অভিজ্ঞতা
+                  </label>
+                  <input
+                    className={inputCls}
+                    placeholder="যেমন: ১২ বছরের অভিজ্ঞতা"
+                    value={newDocExperience}
+                    onChange={(e) => setNewDocExperience(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>
+                    <PinIcon />
+                    ডাক্তারের ছবির লিংক (URL)
+                  </label>
+                  <input
+                    className={inputCls}
+                    placeholder="https://… (না দিলে placeholder avatar দেখাবে)"
+                    value={newDocPhotoUrl}
+                    onChange={(e) => setNewDocPhotoUrl(e.target.value)}
+                    inputMode="url"
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>
+                    <HourglassIcon />
+                    প্রতি রোগী গড়ে কত মিনিট?
+                  </label>
+                  <input
+                    className={`${inputCls} font-num`}
+                    type="number"
+                    min={1}
+                    max={120}
+                    value={newDocAvg}
+                    onChange={(e) => setNewDocAvg(e.target.value)}
+                    required
+                  />
+                </div>
+                <motion.button
+                  whileTap={{ scale: 0.97 }}
+                  whileHover={{ scale: 1.01 }}
+                  type="submit"
+                  disabled={busy !== ""}
+                  className="shadow-glow-gold font-display inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-gold-400 to-gold-500 py-2.5 font-bold text-amber-950 ring-1 ring-white/40 transition hover:brightness-105 disabled:opacity-40"
+                >
+                  <UserPlusIcon className="h-5 w-5" />
+                  {busy === "add-doctor" ? "যোগ করা হচ্ছে…" : "ডাক্তার যোগ করুন"}
+                </motion.button>
+              </form>
+            </div>
           </section>
 
           <section className={cardCls}>
@@ -1085,5 +1201,182 @@ function MiniButton({
     >
       {icon}
     </button>
+  );
+}
+
+/**
+ * One doctor's profile edit form (name, degrees, specialty, experience,
+ * photo, minutes per patient) with save + guarded delete. Local state is
+ * seeded from the doctor record; the parent keys it by doctor id.
+ */
+function DoctorEditForm({
+  doctor,
+  canDelete,
+  onResult,
+  onError,
+  notify,
+}: {
+  doctor: DoctorDTO;
+  canDelete: boolean;
+  onResult: (next: QueueState) => Promise<void>;
+  onError: (message: string) => void;
+  notify: (message: string) => void;
+}) {
+  const [name, setName] = useState(doctor.name);
+  const [degrees, setDegrees] = useState(doctor.degrees ?? "");
+  const [specialty, setSpecialty] = useState(doctor.specialty ?? "");
+  const [experience, setExperience] = useState(doctor.experience ?? "");
+  const [photoUrl, setPhotoUrl] = useState(doctor.photoUrl ?? "");
+  const [avg, setAvg] = useState(String(doctor.avgMinutesPerPatient));
+  const [busyLocal, setBusyLocal] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setBusyLocal(true);
+    onError("");
+    try {
+      const next = await sendJson(`/api/doctors/${doctor.id}`, "PUT", {
+        name,
+        degrees,
+        specialty,
+        experience,
+        photoUrl,
+        avgMinutesPerPatient: Number(avg),
+      });
+      await onResult(next);
+      notify("ডাক্তারের প্রোফাইল সেভ হয়েছে।");
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "কাজটি করা যায়নি।");
+    } finally {
+      setBusyLocal(false);
+    }
+  }
+
+  async function remove() {
+    setBusyLocal(true);
+    onError("");
+    try {
+      const res = await fetch(`/api/doctors/${doctor.id}`, {
+        method: "DELETE",
+      });
+      const next = (await res.json()) as QueueState & { error?: string };
+      if (!res.ok) throw new Error(next.error ?? "মোছা যায়নি।");
+      await onResult(next);
+      notify("ডাক্তারকে মুছে ফেলা হয়েছে।");
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "কাজটি করা যায়নি।");
+    } finally {
+      setBusyLocal(false);
+      setConfirmingDelete(false);
+    }
+  }
+
+  return (
+    <div className="rounded-3xl border border-emerald-900/10 bg-white/60 p-3.5 dark:border-white/10 dark:bg-white/[0.04]">
+      <p className="font-display flex items-center gap-2 font-extrabold">
+        <StethoscopeIcon className="h-5 w-5" />
+        {doctor.name}
+        <span className="font-num ml-auto text-sm font-bold text-emerald-600 dark:text-emerald-300">
+          {bn(doctor.counts.total)} রোগী আজ
+        </span>
+      </p>
+      <form className="mt-3 space-y-2.5" onSubmit={(e) => void save(e)}>
+        <input
+          className={inputCls}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          required
+          aria-label="ডাক্তারের নাম"
+        />
+        <input
+          className={inputCls}
+          placeholder="ডিগ্রি — যেমন: MBBS, FCPS"
+          value={degrees}
+          onChange={(e) => setDegrees(e.target.value)}
+          aria-label="ডিগ্রি / যোগ্যতা"
+        />
+        <input
+          className={inputCls}
+          placeholder="বিশেষজ্ঞতা — যেমন: মেডিসিন বিশেষজ্ঞ"
+          value={specialty}
+          onChange={(e) => setSpecialty(e.target.value)}
+          aria-label="বিশেষজ্ঞতা"
+        />
+        <input
+          className={inputCls}
+          placeholder="অভিজ্ঞতা — যেমন: ১২ বছরের অভিজ্ঞতা"
+          value={experience}
+          onChange={(e) => setExperience(e.target.value)}
+          aria-label="অভিজ্ঞতা"
+        />
+        <input
+          className={inputCls}
+          placeholder="ছবির লিংক (URL) — না দিলে placeholder"
+          value={photoUrl}
+          onChange={(e) => setPhotoUrl(e.target.value)}
+          inputMode="url"
+          aria-label="ডাক্তারের ছবির লিংক"
+        />
+        <div className="flex items-center gap-2">
+          <label className="bn-text shrink-0 text-sm font-semibold">
+            প্রতি রোগী (মিনিট)
+          </label>
+          <input
+            className={`${inputCls} font-num w-24 text-center`}
+            type="number"
+            min={1}
+            max={120}
+            value={avg}
+            onChange={(e) => setAvg(e.target.value)}
+            required
+            aria-label="প্রতি রোগী গড়ে কত মিনিট"
+          />
+        </div>
+        <div className="flex gap-2">
+          <motion.button
+            whileTap={{ scale: 0.97 }}
+            type="submit"
+            disabled={busyLocal}
+            className="shadow-glow font-display inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 py-2 font-bold text-white ring-1 ring-white/30 transition hover:brightness-110 disabled:opacity-40"
+          >
+            <SaveIcon className="h-5 w-5" />
+            {busyLocal ? "সেভ হচ্ছে…" : "সেভ করুন"}
+          </motion.button>
+          {canDelete &&
+            (confirmingDelete ? (
+              <>
+                <button
+                  type="button"
+                  disabled={busyLocal}
+                  onClick={() => void remove()}
+                  className="inline-flex items-center gap-1.5 rounded-2xl bg-coral-500 px-3.5 font-semibold text-white transition hover:bg-coral-600 disabled:opacity-40"
+                >
+                  <XIcon className="h-4 w-4" />
+                  সত্যিই মুছুন
+                </button>
+                <button
+                  type="button"
+                  disabled={busyLocal}
+                  onClick={() => setConfirmingDelete(false)}
+                  className="inline-flex items-center rounded-2xl border border-emerald-600/40 px-3.5 font-semibold text-emerald-700 transition hover:bg-emerald-600 hover:text-white disabled:opacity-40 dark:text-emerald-200"
+                >
+                  না
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={busyLocal}
+                onClick={() => setConfirmingDelete(true)}
+                className="inline-flex items-center gap-1.5 rounded-2xl border border-coral-500/50 px-3.5 font-semibold text-coral-600 transition hover:bg-coral-500 hover:text-white disabled:opacity-40 dark:text-coral-400"
+              >
+                <XIcon className="h-4 w-4" />
+                মুছুন
+              </button>
+            ))}
+        </div>
+      </form>
+    </div>
   );
 }

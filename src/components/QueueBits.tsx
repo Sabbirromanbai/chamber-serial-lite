@@ -264,7 +264,14 @@ export function DoctorAvatar({
   );
 }
 
-type DoctorSettings = QueueState["settings"];
+/** The profile fields DoctorProfileCard renders (DoctorDTO fits). */
+export interface DoctorProfile {
+  name: string;
+  degrees: string | null;
+  specialty: string | null;
+  experience: string | null;
+  photoUrl: string | null;
+}
 
 /**
  * Premium doctor profile card — photo, name, degrees, specialty,
@@ -272,21 +279,23 @@ type DoctorSettings = QueueState["settings"];
  * page and (compact) on the homepage.
  */
 export function DoctorProfileCard({
-  settings,
+  doctor,
+  chamberAddress,
   compact = false,
 }: {
-  settings: DoctorSettings;
+  doctor: DoctorProfile;
+  chamberAddress?: string | null;
   compact?: boolean;
 }) {
   const facts: { icon: React.ReactNode; text: string }[] = [];
-  if (settings.doctorDegrees)
-    facts.push({ icon: <GradCapIcon />, text: settings.doctorDegrees });
-  if (settings.doctorSpecialty)
-    facts.push({ icon: <CrossBadgeIcon />, text: settings.doctorSpecialty });
-  if (settings.doctorExperience)
-    facts.push({ icon: <AwardIcon />, text: settings.doctorExperience });
-  if (settings.chamberAddress)
-    facts.push({ icon: <PinIcon />, text: settings.chamberAddress });
+  if (doctor.degrees)
+    facts.push({ icon: <GradCapIcon />, text: doctor.degrees });
+  if (doctor.specialty)
+    facts.push({ icon: <CrossBadgeIcon />, text: doctor.specialty });
+  if (doctor.experience)
+    facts.push({ icon: <AwardIcon />, text: doctor.experience });
+  if (chamberAddress)
+    facts.push({ icon: <PinIcon />, text: chamberAddress });
 
   return (
     <motion.section
@@ -306,7 +315,7 @@ export function DoctorProfileCard({
       />
       <div className="relative flex items-center gap-4">
         <AnimatedIcon float>
-          <DoctorAvatar photoUrl={settings.doctorPhotoUrl} size={compact ? "md" : "lg"} />
+          <DoctorAvatar photoUrl={doctor.photoUrl} size={compact ? "md" : "lg"} />
         </AnimatedIcon>
         <div className="min-w-0 flex-1">
           <p className="bn-text flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
@@ -314,16 +323,16 @@ export function DoctorProfileCard({
             আপনার ডাক্তার
           </p>
           <h2 className="font-display mt-0.5 truncate text-2xl font-extrabold leading-tight text-emerald-950 dark:text-white sm:text-[1.7rem]">
-            {settings.doctorName}
+            {doctor.name}
           </h2>
-          {settings.doctorSpecialty && (
+          {doctor.specialty && (
             <p className="bn-text font-semibold text-coral-600 dark:text-coral-400">
-              {settings.doctorSpecialty}
+              {doctor.specialty}
             </p>
           )}
-          {settings.doctorDegrees && (
+          {doctor.degrees && (
             <p className="bn-text text-sm font-medium text-emerald-900/70 dark:text-emerald-100/70">
-              {settings.doctorDegrees}
+              {doctor.degrees}
             </p>
           )}
         </div>
