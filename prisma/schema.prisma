@@ -92,7 +92,12 @@ model Patient {
   day    Day     @relation(fields: [dayId], references: [id], onDelete: Cascade)
   doctor Doctor? @relation(fields: [doctorId], references: [id], onDelete: SetNull)
 
-  @@unique([dayId, doctorId, serial])
+  // TEMPORARY (multi-doctor rollout): the @@unique([dayId, doctorId,
+  // serial]) rule is created by the running app instead (see
+  // ensureSerialUniqueIndex in src/lib/queue.ts), because the Cloudflare
+  // build's `prisma db push` cannot pass --accept-data-loss and refuses
+  // to add a unique rule by itself. Once that index exists in the
+  // database, the @@unique line returns here and db push is a no-op.
   @@index([dayId, doctorId, status, sortOrder])
 }
 
