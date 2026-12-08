@@ -78,7 +78,15 @@ export default function Dashboard() {
   const [doctorExperience, setDoctorExperience] = useState("");
   const [chamberAddress, setChamberAddress] = useState("");
   const settingsInit = useRef(false);
-  const [settingsSaved, setSettingsSaved] = useState(false);
+  const [toast, setToast] = useState("");
+  const toastTimer = useRef<number | undefined>(undefined);
+
+  /** Small top toast — the dashboard's standard success feedback. */
+  function showToast(message: string) {
+    setToast(message);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(""), 3500);
+  }
 
   // Add-patient form
   const [patientName, setPatientName] = useState("");
@@ -131,7 +139,6 @@ export default function Dashboard() {
   async function saveSettings() {
     setBusy("settings");
     setActionError("");
-    setSettingsSaved(false);
     try {
       const next = await sendJson("/api/settings", "PUT", {
         doctorName,
@@ -154,8 +161,7 @@ export default function Dashboard() {
       setDoctorSpecialty("");
       setDoctorExperience("");
       setChamberAddress("");
-      setSettingsSaved(true);
-      window.setTimeout(() => setSettingsSaved(false), 6000);
+      showToast("চেম্বারের তথ্য সেভ হয়েছে।");
     } catch (err) {
       setActionError(
         err instanceof Error ? err.message : "কাজটি করা যায়নি।",
@@ -225,6 +231,24 @@ export default function Dashboard() {
 
   return (
     <div className="mx-auto w-full max-w-3xl px-3 pb-16 sm:px-4">
+      {/* ── Toast (success feedback, top centre) ─────── */}
+      <AnimatePresence>
+        {toast && (
+          <motion.div
+            initial={{ opacity: 0, y: -16, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -12, scale: 0.97 }}
+            transition={{ type: "spring", stiffness: 260, damping: 22 }}
+            className="shadow-glow fixed inset-x-0 top-3 z-50 mx-auto flex w-fit max-w-[92vw] items-center gap-2 rounded-full bg-emerald-600 py-2.5 pl-3.5 pr-5 font-semibold text-white ring-1 ring-white/30"
+            role="status"
+          >
+            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white/20">
+              <CheckIcon className="h-4 w-4" />
+            </span>
+            <span className="bn-text">{toast}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
       {/* ── Command-centre header ───────────────────── */}
       <motion.header
         initial={{ opacity: 0, y: 22 }}
@@ -845,12 +869,6 @@ export default function Dashboard() {
                 <SaveIcon className="h-5 w-5" />
                 {busy === "settings" ? "সেভ হচ্ছে…" : "সেভ করুন"}
               </motion.button>
-              {settingsSaved && (
-                <p className="bn-text flex items-center gap-1.5 text-sm font-semibold text-emerald-600 dark:text-emerald-300">
-                  <CheckIcon className="h-[1.05rem] w-[1.05rem]" />
-                  সেভ হয়েছে — তথ্য আপডেট হয়ে গেছে।
-                </p>
-              )}
             </form>
           </section>
 
