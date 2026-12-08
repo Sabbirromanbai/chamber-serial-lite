@@ -9,6 +9,7 @@ import { fetcher, sendJson } from "@/lib/client";
 import { logoutEverywhere } from "@/lib/logout";
 import { fileToImageDataUrl } from "@/lib/image";
 import AccountsPanel from "./AccountsPanel";
+import ProfileMenu from "./ProfileMenu";
 import { bn, dhakaTodayPretty, formatTime } from "@/lib/format";
 import { normalizeDigits } from "@/lib/search";
 import {
@@ -44,7 +45,6 @@ import {
   QrIcon,
   RequeueIcon,
   SaveIcon,
-  ShieldIcon,
   SlidersIcon,
   StethoscopeIcon,
   UserPlusIcon,
@@ -591,7 +591,9 @@ export default function Dashboard() {
       </aside>
 
       {/* ── Main column ─────────────────────────────── */}
-      <div className="min-w-0 flex-1 pb-28 lg:pb-14">
+      <div
+        className={`min-w-0 flex-1 lg:pb-14 ${navItems.length > 1 ? "pb-28" : "pb-10"}`}
+      >
         {/* Slim top bar — chamber, viewer, logout */}
         <div className="mt-3 flex items-center gap-2.5">
           <IconBadge tone="emerald" size="sm">
@@ -610,23 +612,18 @@ export default function Dashboard() {
               </span>
             </p>
           </div>
-          {viewer?.role === "SUPER_ADMIN" && (
-            <Link
-              href="/admin"
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-gold-400/20 px-3 py-1.5 text-xs font-bold text-amber-700 ring-1 ring-gold-500/40 transition hover:bg-gold-400/40 dark:text-gold-200"
-            >
-              <ShieldIcon className="h-4 w-4" />
-              Admin Panel
-            </Link>
-          )}
-          {data.authEnabled && (
-            <button
-              onClick={() => void logout()}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-coral-500/10 px-3 py-1.5 text-xs font-bold text-coral-600 ring-1 ring-coral-500/30 transition hover:bg-coral-500 hover:text-white dark:text-coral-300"
-            >
-              <LogoutIcon className="h-4 w-4" />
-              লগআউট
-            </button>
+          {viewer ? (
+            <ProfileMenu />
+          ) : (
+            data.authEnabled && (
+              <button
+                onClick={() => void logout()}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-coral-500/10 px-3 py-1.5 text-xs font-bold text-coral-600 ring-1 ring-coral-500/30 transition hover:bg-coral-500 hover:text-white dark:text-coral-300"
+              >
+                <LogoutIcon className="h-4 w-4" />
+                লগআউট
+              </button>
+            )
           )}
         </div>
 
@@ -1584,7 +1581,10 @@ export default function Dashboard() {
         </AnimatePresence>
       </div>
 
-      {/* ── Bottom bar (mobile) — thumb-friendly section nav ── */}
+      {/* ── Bottom bar (mobile) — thumb-friendly section nav.
+          Hidden when the viewer has a single section (a Doctor
+          account): one lone full-width button looked broken. ── */}
+      {navItems.length > 1 && (
       <nav
         className="fixed inset-x-0 bottom-0 z-40 border-t border-white/40 bg-white/85 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_30px_rgba(4,47,46,0.15)] backdrop-blur-xl dark:border-white/10 dark:bg-emerald-950/85 lg:hidden"
         aria-label="ড্যাশবোর্ড মেনু"
@@ -1618,6 +1618,7 @@ export default function Dashboard() {
           ))}
         </div>
       </nav>
+      )}
     </div>
   );
 }
