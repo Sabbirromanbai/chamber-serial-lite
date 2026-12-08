@@ -78,6 +78,7 @@ export default function Dashboard() {
   const [doctorExperience, setDoctorExperience] = useState("");
   const [chamberAddress, setChamberAddress] = useState("");
   const settingsInit = useRef(false);
+  const [settingsSaved, setSettingsSaved] = useState(false);
 
   // Add-patient form
   const [patientName, setPatientName] = useState("");
@@ -117,6 +118,44 @@ export default function Dashboard() {
     try {
       const next = await fn();
       await mutate(next, { revalidate: false });
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "কাজটি করা যায়নি।",
+      );
+    } finally {
+      setBusy("");
+    }
+  }
+
+  /** Save chamber settings, then clear the boxes so the form feels done. */
+  async function saveSettings() {
+    setBusy("settings");
+    setActionError("");
+    setSettingsSaved(false);
+    try {
+      const next = await sendJson("/api/settings", "PUT", {
+        doctorName,
+        chamberName,
+        avgMinutesPerPatient: Number(avgMinutes),
+        doctorPhotoUrl,
+        doctorDegrees,
+        doctorSpecialty,
+        doctorExperience,
+        chamberAddress,
+      });
+      await mutate(next, { revalidate: false });
+      // Saved — reset every input box, as the staff expect after a save.
+      // The saved values come back into the boxes on the next page load.
+      setDoctorName("");
+      setChamberName("");
+      setAvgMinutes("10");
+      setDoctorPhotoUrl("");
+      setDoctorDegrees("");
+      setDoctorSpecialty("");
+      setDoctorExperience("");
+      setChamberAddress("");
+      setSettingsSaved(true);
+      window.setTimeout(() => setSettingsSaved(false), 6000);
     } catch (err) {
       setActionError(
         err instanceof Error ? err.message : "কাজটি করা যায়নি।",
@@ -685,18 +724,7 @@ export default function Dashboard() {
               className="mt-3.5 space-y-3"
               onSubmit={(e) => {
                 e.preventDefault();
-                void run("settings", () =>
-                  sendJson("/api/settings", "PUT", {
-                    doctorName,
-                    chamberName,
-                    avgMinutesPerPatient: Number(avgMinutes),
-                    doctorPhotoUrl,
-                    doctorDegrees,
-                    doctorSpecialty,
-                    doctorExperience,
-                    chamberAddress,
-                  }),
-                );
+                void saveSettings();
               }}
             >
               <div>
@@ -817,6 +845,12 @@ export default function Dashboard() {
                 <SaveIcon className="h-5 w-5" />
                 {busy === "settings" ? "সেভ হচ্ছে…" : "সেভ করুন"}
               </motion.button>
+              {settingsSaved && (
+                <p className="bn-text flex items-center gap-1.5 text-sm font-semibold text-emerald-600 dark:text-emerald-300">
+                  <CheckIcon className="h-[1.05rem] w-[1.05rem]" />
+                  সেভ হয়েছে — তথ্য আপডেট হয়ে গেছে।
+                </p>
+              )}
             </form>
           </section>
 
