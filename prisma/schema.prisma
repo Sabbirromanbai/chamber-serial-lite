@@ -1,0 +1,74 @@
+// Chamber Serial Lite — database schema.
+// Production uses PostgreSQL (DATABASE_URL from the environment, e.g. Neon
+// or Supabase). The schema avoids database-specific tricks, so local dev
+// can still run on SQLite or a local PostgreSQL — see README.md.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// Single-chamber settings. There is always exactly one row (id = 1).
+model Settings {
+  id                   Int      @id @default(1)
+  doctorName           String
+  chamberName          String
+  avgMinutesPerPatient Int      @default(10)
+  updatedAt            DateTime @updatedAt
+}
+
+/// One row per chamber day. The date is the Asia/Dhaka calendar date
+/// ("2026-12-08"), so the queue resets itself every new day while
+/// past days stay in the database as history.
+model Day {
+  id        String    @id @default(cuid())
+  date      String    @unique
+  isPaused  Boolean   @default(false)
+  endedAt   DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  patients Patient[]
+  notice   Notice?
+}
+
+/// A patient in one day's queue.
+/// status: "WAITING" | "IN_ROOM" | "DONE" | "NO_SHOW" (plain strings keep
+/// the schema portable between SQLite and PostgreSQL).
+/// sortOrder decides the waiting order; requeue moves a patient to the back
+/// by giving them a new, larger sortOrder while keeping their serial number.
+model Patient {
+  id         String    @id @default(cuid())
+  dayId      String
+  serial     Int
+  sortOrder  Int
+  name       String
+  phone      String?
+  status     String    @default("WAITING")
+  calledAt   DateTime?
+  finishedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  day Day @relation(fields: [dayId], references: [id], onDelete: Cascade)
+
+  @@unique([dayId, serial])
+  @@index([dayId, status, sortOrder])
+}
+
+/// The day's delay announcement ("doctor is 30 minutes late").
+/// One notice per day; publishing again simply updates it.
+model Notice {
+  id           String   @id @default(cuid())
+  dayId        String   @unique
+  delayMinutes Int
+  message      String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  day Day @relation(fields: [dayId], references: [id], onDelete: Cascade)
+}

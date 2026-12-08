@@ -1,0 +1,46 @@
+# Chamber Serial Lite — Roadmap
+
+## Phase 1 — MVP (হয়ে গেছে ✅)
+
+- একক চেম্বার, login ছাড়া assistant dashboard + public patient page
+- লাইভ কিউ (SWR polling ~৪ সেকেন্ড), সিরিয়াল দেওয়া, পরের জনকে ডাকা, done / no-show / requeue
+- দেরির ঘোষণা + আনুমানিক অপেক্ষার হিসাব
+- প্রতিদিন Asia/Dhaka তারিখে auto-reset, পুরনো দিন history
+- Local database: SQLite (Prisma)
+
+## Phase 2 — আসল product
+
+### 1. Login + multi-chamber (Better Auth)
+- **Better Auth** দিয়ে doctor/assistant account — প্রতিটি চেম্বারের নিজের dashboard
+- প্রতিটি চেম্বারের আলাদা public link / slug, যেমন `/c/<chamber-slug>`
+- Role: owner (doctor) বনাম assistant — শুধু assistant-রা সিরিয়াল চালাবেন, owner রিপোর্ট দেখবেন
+- Schema-তে `Chamber` model যোগ করে Settings/Day-কে chamber-এর অধীনে নেওয়া
+
+### 2. Supabase PostgreSQL + Realtime
+- Prisma provider `sqlite` → `postgresql`, Supabase-এর `DATABASE_URL` (schema ইতিমধ্যেই Postgres-ready — কোনো SQLite-only trick নেই)
+- `npx prisma migrate deploy` দিয়ে production migration
+- Polling-এর বদলে **Supabase Realtime**: সিরিয়াল বদলালেই patient page-এ সাথে সাথে update (কোনো অপেক্ষা নয়)
+- পুরনো polling fallback হিসেবে রাখা যেতে পারে
+
+### 3. SMS gateway (রোগীর alert)
+- বাংলাদেশি SMS gateway (যেমন SSL Wireless / Greenweb / BulkSMSBD) integrate করা
+- রোগীর পালা আসার ২–৩ সিরিয়াল আগে auto SMS: "আপনার সিরিয়াল আসছে, প্রস্তুত থাকুন"
+- দেরির ঘোষণা SMS broadcast (শুধু অপেক্ষমাণ রোগীদের)
+- প্রতি চেম্বারের SMS balance / pack system
+
+### 4. Subscription billing — SSLCommerz
+- প্রতি চেম্বার মাসে **৳৪৯৯–৯৯৯** subscription, **SSLCommerz** দিয়ে bKash/card payment
+- Free trial (যেমন ১৪ দিন), মেয়াদ শেষ হলে dashboard-এ graceful lock + renew prompt
+- Payment history + invoice page
+
+### 5. PWA
+- Installable app — assistant-এর সস্তা Android phone-এও home screen থেকে এক ট্যাপে খুলবে
+- Offline-এ শেষ দেখা কিউ দেখানো; network ফিরলে auto sync
+- Chamber-এর QR code poster — patient scan করলেই live page (print-friendly page থেকে generate)
+
+## পরে ভাবা যায়
+
+- একই ডাক্তারের একাধিক চেম্বার / সময়সূচি (সকাল-বিকেল shift)
+- Appointment booking (আগে থেকে সিরিয়াল নেওয়া)
+- WhatsApp notification (SMS-এর পাশাপাশি)
+- Doctor-এর জন্য weekly report — কত রোগী, গড় অপেক্ষা, no-show হার

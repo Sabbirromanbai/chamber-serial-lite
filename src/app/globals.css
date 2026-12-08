@@ -1,0 +1,40 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+  }
+}
+
+body {
+  font-family: var(--font-body), "Hind Siliguri", sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Bengali text needs more breathing room than Latin text. */
+.bn-text {
+  line-height: 1.7;
+}
+
+/* Soft floating animation for the decorative gradient blobs. */
+@keyframes drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(24px, -18px, 0) scale(1.12);
+  }
+}
+.animate-drift {
+  animation: drift 9s ease-in-out infinite;
+}
+
+::selection {
+  background: rgba(245, 158, 11, 0.35);
+}
