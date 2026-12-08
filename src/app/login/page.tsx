@@ -6,6 +6,7 @@ import { motion } from "framer-motion";
 import {
   AlertIcon,
   LogoutIcon,
+  ShieldIcon,
   SlidersIcon,
   StethoscopeIcon,
 } from "@/components/icons";
@@ -49,10 +50,31 @@ export default function LoginPage() {
     })();
   }, []);
 
-  function goNext() {
-    const next =
-      new URLSearchParams(window.location.search).get("next") ?? "/dashboard";
-    window.location.href = next.startsWith("/") ? next : "/dashboard";
+  /**
+   * Route by role after sign-in (owner's locked flow): SUPER_ADMIN
+   * lands on the admin panel (/admin); OWNER / STAFF / DOCTOR land on
+   * the chamber dashboard (or the page they were headed to). In
+   * legacy/open mode there is no user, so the old default applies.
+   */
+  async function goNext() {
+    const next = new URLSearchParams(window.location.search).get("next");
+    try {
+      const res = await fetch("/api/me");
+      const me = (await res.json().catch(() => null)) as {
+        user?: { role?: string } | null;
+      } | null;
+      if (me?.user?.role === "SUPER_ADMIN") {
+        window.location.href =
+          next && next.startsWith("/admin") ? next : "/admin";
+        return;
+      }
+    } catch {
+      // Fall through to the chamber default below.
+    }
+    window.location.href =
+      next && next.startsWith("/") && !next.startsWith("/admin")
+        ? next
+        : "/dashboard";
   }
 
   async function submit(e: React.FormEvent) {
@@ -65,7 +87,7 @@ export default function LoginPage() {
         if (result.error) {
           throw new Error("ইমেইল বা পাসওয়ার্ড ভুল হয়েছে — আবার চেষ্টা করুন।");
         }
-        goNext();
+        await goNext();
         return;
       }
       // Legacy shared staff login.
@@ -81,7 +103,7 @@ export default function LoginPage() {
             "লগইন করা যায়নি — আবার চেষ্টা করুন।",
         );
       }
-      goNext();
+      await goNext();
     } catch (err) {
       setError(err instanceof Error ? err.message : "লগইন করা যায়নি।");
       setBusy(false);
@@ -109,11 +131,11 @@ export default function LoginPage() {
             </span>
           </div>
           <h1 className="font-display mt-5 text-3xl font-extrabold">
-            লগইন
+            চেম্বার লগইন
           </h1>
           <p className="bn-text mt-1.5 text-sm text-emerald-900/60 dark:text-emerald-100/60">
-            ড্যাশবোর্ড শুধু চেম্বারের মানুষদের জন্য। রোগীদের কোনো লগইন লাগে
-            না।
+            Chamber-এর Owner, Staff আর Doctor-দের জন্য। রোগীদের কোনো
+            লগইন লাগে না।
           </p>
         </div>
 
@@ -215,6 +237,27 @@ export default function LoginPage() {
             </motion.button>
           </form>
         )}
+
+        {/* Separate admin door — deliberately distinct from the
+            chamber login above so nobody lands in the wrong place. */}
+        <Link href="/admin/login" className="group mt-4 block">
+          <span className="flex items-center gap-3 rounded-[1.75rem] border border-gold-500/30 bg-gradient-to-r from-gold-400/15 to-gold-500/5 px-5 py-4 shadow-card backdrop-blur transition group-hover:border-gold-500/60 dark:from-gold-400/10 dark:to-transparent">
+            <span className="shadow-badge flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-gold-300 to-gold-500 ring-1 ring-white/40">
+              <ShieldIcon className="h-6 w-6" />
+            </span>
+            <span className="min-w-0">
+              <span className="font-display block font-extrabold text-gold-700 dark:text-gold-300">
+                Admin লগইন
+              </span>
+              <span className="bn-text block text-sm text-emerald-900/60 dark:text-emerald-100/60">
+                শুধুমাত্র Super Admin-এর জন্য — platform management।
+              </span>
+            </span>
+            <span className="font-num ml-auto shrink-0 text-xl text-gold-600 transition group-hover:translate-x-1 dark:text-gold-300">
+              →
+            </span>
+          </span>
+        </Link>
 
         {setupNeeded && (
           <p className="bn-text mt-4 text-center text-sm font-semibold">

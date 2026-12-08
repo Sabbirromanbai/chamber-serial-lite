@@ -1,0 +1,796 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import useSWR from "swr";
+import { AnimatePresence, motion } from "framer-motion";
+import { bn } from "@/lib/format";
+import { authClient } from "@/lib/auth-client";
+import {
+  AlertIcon,
+  BuildingIcon,
+  CheckIcon,
+  ClipboardIcon,
+  IconBadge,
+  LogoutIcon,
+  ShieldIcon,
+  SlidersIcon,
+  StethoscopeIcon,
+  UserPlusIcon,
+  UsersIcon,
+  XIcon,
+} from "./icons";
+
+/**
+ * The Super Admin panel (/admin) — deliberately SIMPLE, one screen:
+ *
+ *  1. সব Chamber — every chamber with its doctor/account counts.
+ *  2. নতুন Chamber + Owner — the "access দেওয়া" step: create a
+ *     chamber and its Owner account in one form. The Owner then signs
+ *     in at /login and creates their own Staff / Doctor accounts.
+ *  3. লগইন অ্যাকাউন্ট — every account across chambers; create
+ *     Owner / Staff / Doctor accounts for any chamber, or remove them.
+ *
+ * The server enforces SUPER_ADMIN on every call (/api/admin/chambers,
+ * /api/accounts) — this component only renders the controls.
+ */
+
+interface MeUser {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  chamberId: string | null;
+  doctorId: string | null;
+}
+
+interface MeResponse {
+  authConfigured: boolean;
+  legacyMode: boolean;
+  user: MeUser | null;
+}
+
+interface ChamberItem {
+  id: string;
+  name: string;
+  isDefault: boolean;
+  createdAt: string;
+  doctors: { id: string; name: string }[];
+  userCount: number;
+  doctorCount: number;
+}
+
+interface AccountItem {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  chamberId: string | null;
+  doctorId: string | null;
+  createdAt: string;
+}
+
+interface AccountsResponse {
+  authConfigured: boolean;
+  accounts: AccountItem[];
+}
+
+const ROLE_LABELS: Record<string, string> = {
+  SUPER_ADMIN: "Super Admin",
+  OWNER: "Owner (মালিক)",
+  STAFF: "Staff (রিসেপশন)",
+  DOCTOR: "Doctor (ডাক্তার)",
+};
+
+const cardCls =
+  "relative overflow-hidden rounded-[1.75rem] border border-white/50 bg-white/80 p-4 shadow-lift backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.07] sm:p-5";
+
+const inputCls =
+  "w-full rounded-2xl border border-emerald-900/10 bg-white px-3.5 py-2.5 text-base shadow-inner outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/20 dark:border-white/15 dark:bg-white/10";
+
+const labelCls =
+  "mb-1 flex items-center gap-1.5 text-sm font-semibold text-emerald-950 dark:text-emerald-50 [&>svg]:h-[1.05rem] [&>svg]:w-[1.05rem]";
+
+async function jsonFetcher<T>(url: string): Promise<T> {
+  const res = await fetch(url);
+  const data: unknown = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(
+      (data as { error?: string } | null)?.error ?? "লোড করা যায়নি।",
+    );
+  }
+  return data as T;
+}
+
+export default function AdminPanel() {
+  const { data: me } = useSWR<MeResponse>("/api/me", jsonFetcher);
+  const isAdmin = !me?.authConfigured || me?.user?.role === "SUPER_ADMIN";
+
+  const { data: chambersData, mutate: mutateChambers } = useSWR<{
+    chambers: ChamberItem[];
+  }>(me && isAdmin ? "/api/admin/chambers" : null, jsonFetcher);
+  const { data: accountsData, mutate: mutateAccounts } =
+    useSWR<AccountsResponse>(
+      me?.authConfigured && isAdmin ? "/api/accounts" : null,
+      jsonFetcher,
+    );
+
+  const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(
+    null,
+  );
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3600);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // Signed out in Better Auth mode → the admin door.
+  useEffect(() => {
+    if (me?.authConfigured && !me.user) {
+      window.location.href = "/admin/login?next=/admin";
+    }
+  }, [me]);
+
+  function notify(text: string) {
+    setToast({ text, ok: true });
+  }
+  function fail(text: string) {
+    setToast({ text, ok: false });
+  }
+
+  async function logout() {
+    try {
+      if (me?.authConfigured) await authClient.signOut();
+      else await fetch("/api/auth/logout", { method: "POST" });
+    } catch {
+      // Going to the admin login either way is the safe move.
+    }
+    window.location.href = "/admin/login";
+  }
+
+  const chambers = chambersData?.chambers ?? [];
+  const accounts = accountsData?.accounts ?? [];
+  const chamberName = (id: string | null): string => {
+    if (!id) return "Platform (Super Admin)";
+    return chambers.find((c) => c.id === id)?.name ?? "Chamber";
+  };
+
+  return (
+    <div className="mx-auto w-full max-w-3xl px-4 pb-14">
+      {/* ── Header ─────────────────────────────────────────── */}
+      <motion.header
+        initial={{ opacity: 0, y: 22 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ type: "spring", stiffness: 110, damping: 17 }}
+        className="shadow-panel relative mt-3 overflow-hidden rounded-[2.2rem] bg-gradient-to-br from-emerald-600 via-emerald-800 to-teal-950 px-5 pb-6 pt-5 text-white ring-1 ring-white/25"
+      >
+        <div className="dot-grid pointer-events-none absolute inset-0 opacity-60" aria-hidden />
+        <div
+          className="animate-drift pointer-events-none absolute -right-10 -top-16 h-48 w-48 rounded-full bg-gold-400/30 blur-2xl"
+          aria-hidden
+        />
+        <div
+          className="pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-gold-300/80 to-transparent"
+          aria-hidden
+        />
+        <div className="relative">
+          {(me?.authConfigured || me?.legacyMode) && (
+            <button
+              onClick={() => void logout()}
+              className="absolute right-0 top-0 z-10 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold text-white ring-1 ring-white/25 backdrop-blur transition hover:bg-coral-500/80"
+            >
+              <LogoutIcon className="h-4 w-4" />
+              লগআউট
+            </button>
+          )}
+          <div className="flex items-center gap-3">
+            <span className="shadow-glow-gold flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-gold-300 to-gold-500 ring-1 ring-white/40">
+              <ShieldIcon className="h-7 w-7" />
+            </span>
+            <div className="min-w-0">
+              <h1 className="font-display truncate text-3xl font-extrabold leading-tight drop-shadow-sm">
+                Admin Panel
+              </h1>
+              <p className="bn-text truncate text-sm text-emerald-100">
+                {me?.user
+                  ? `${me.user.name} • Super Admin`
+                  : "সব Chamber আর অ্যাকাউন্ট এখান থেকে manage করুন"}
+              </p>
+            </div>
+          </div>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Link
+              href="/dashboard"
+              className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3.5 py-1.5 text-sm font-semibold ring-1 ring-white/25 backdrop-blur transition hover:bg-white/20"
+            >
+              <StethoscopeIcon className="h-4 w-4" />
+              Chamber Dashboard
+            </Link>
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3.5 py-1.5 text-sm font-semibold ring-1 ring-white/25 backdrop-blur transition hover:bg-white/20"
+            >
+              <ClipboardIcon className="h-4 w-4" />
+              হোমপেজ
+            </Link>
+          </div>
+        </div>
+      </motion.header>
+
+      {/* ── States ─────────────────────────────────────────── */}
+      {!me ? (
+        <div className="shimmer relative mt-5 h-40 overflow-hidden rounded-[1.75rem] bg-emerald-600/15 dark:bg-white/[0.06]" />
+      ) : me.user && me.user.role !== "SUPER_ADMIN" ? (
+        <section className={`${cardCls} mt-5 text-center`}>
+          <IconBadge tone="coral" size="lg">
+            <AlertIcon className="h-8 w-8" />
+          </IconBadge>
+          <h2 className="font-display mt-3 text-2xl font-extrabold">
+            এই পেজ শুধু Super Admin-এর জন্য
+          </h2>
+          <p className="bn-text mx-auto mt-2 max-w-md text-emerald-900/65 dark:text-emerald-100/65">
+            আপনি {ROLE_LABELS[me.user.role] ?? me.user.role} হিসেবে লগইন
+            করেছেন। আপনার কাজের জায়গা হলো Chamber Dashboard।
+          </p>
+          <Link
+            href="/dashboard"
+            className="shadow-glow font-display mt-4 inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 px-5 py-2.5 font-bold text-white ring-1 ring-white/30 transition hover:brightness-110"
+          >
+            <StethoscopeIcon className="h-5 w-5" />
+            Dashboard-এ যান
+          </Link>
+        </section>
+      ) : (
+        <>
+          {!me.authConfigured && (
+            <p
+              className="bn-text mt-5 flex items-start gap-2 rounded-3xl border border-gold-500/30 bg-gold-400/10 px-4 py-3 text-sm font-semibold text-gold-700 dark:text-gold-300"
+              role="status"
+            >
+              <AlertIcon className="mt-0.5 h-5 w-5 shrink-0" />
+              লগইন সিস্টেম এখনো চালু হয়নি — অ্যাকাউন্ট তৈরি করতে আগে
+              সার্ভারে BETTER_AUTH_SECRET সেট করতে হবে। ততক্ষণ Chamber
+              তালিকা শুধু দেখা যাচ্ছে।
+            </p>
+          )}
+
+          {/* ── 1 · All chambers ─────────────────────────── */}
+          <motion.section
+            initial={{ opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            className={`${cardCls} mt-5`}
+          >
+            <div className="flex items-center gap-3">
+              <IconBadge tone="emerald" size="sm">
+                <BuildingIcon className="h-5 w-5" />
+              </IconBadge>
+              <h2 className="font-display text-lg font-bold">সব Chamber</h2>
+              <span className="font-num ml-auto rounded-full bg-emerald-600/10 px-2.5 py-1 text-sm font-extrabold text-emerald-700 ring-1 ring-emerald-600/15 dark:text-emerald-200">
+                {bn(chambers.length)}টি
+              </span>
+            </div>
+            {chambers.length === 0 ? (
+              <p className="bn-text mt-3 text-sm text-emerald-900/60 dark:text-emerald-100/60">
+                লোড হচ্ছে…
+              </p>
+            ) : (
+              <ul className="mt-3.5 space-y-2">
+                {chambers.map((c) => (
+                  <li
+                    key={c.id}
+                    className="flex items-center gap-3 rounded-2xl bg-emerald-600/[0.06] px-3.5 py-3 ring-1 ring-emerald-600/10 dark:bg-white/5 dark:ring-white/10"
+                  >
+                    <IconBadge tone="gold" size="sm">
+                      <BuildingIcon className="h-5 w-5" />
+                    </IconBadge>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-semibold">
+                        {c.name}
+                        {c.isDefault && (
+                          <span className="ml-2 rounded-full bg-gold-400/25 px-2 py-0.5 text-xs font-bold text-gold-700 ring-1 ring-gold-500/30 dark:text-gold-300">
+                            প্রথম Chamber
+                          </span>
+                        )}
+                      </span>
+                      <span className="bn-text block text-xs text-emerald-900/60 dark:text-emerald-100/60">
+                        {bn(c.doctorCount)} জন Doctor • {bn(c.userCount)}টি
+                        লগইন অ্যাকাউন্ট
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </motion.section>
+
+          {/* ── 2 · New chamber + owner (access দেওয়া) ──── */}
+          {me.authConfigured && (
+            <CreateChamberForm
+              notify={notify}
+              fail={fail}
+              onCreated={() => {
+                void mutateChambers();
+                void mutateAccounts();
+              }}
+            />
+          )}
+
+          {/* ── 3 · Accounts ─────────────────────────────── */}
+          {me.authConfigured && (
+            <AccountsSection
+              accounts={accounts}
+              chambers={chambers}
+              chamberName={chamberName}
+              selfId={me.user?.id ?? null}
+              notify={notify}
+              fail={fail}
+              onChanged={() => {
+                void mutateAccounts();
+                void mutateChambers();
+              }}
+            />
+          )}
+        </>
+      )}
+
+      {/* ── Toast ──────────────────────────────────────────── */}
+      <AnimatePresence>
+        {toast && (
+          <div className="pointer-events-none fixed inset-x-0 bottom-5 z-50 flex justify-center px-4">
+            <motion.div
+              initial={{ opacity: 0, y: 24, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 12, scale: 0.97 }}
+              className={`pointer-events-auto flex w-full max-w-md items-center gap-2.5 rounded-2xl px-4 py-3 text-white shadow-panel ring-1 ring-white/30 ${
+                toast.ok
+                  ? "bg-gradient-to-r from-emerald-500 to-teal-600"
+                  : "bg-gradient-to-r from-coral-500 to-coral-600"
+              }`}
+              role="status"
+            >
+              {toast.ok ? (
+                <CheckIcon className="h-5 w-5 shrink-0" />
+              ) : (
+                <AlertIcon className="h-5 w-5 shrink-0" />
+              )}
+              <span className="bn-text min-w-0 font-semibold">
+                {toast.text}
+              </span>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+/* ── Create chamber + its Owner account ──────────────────────── */
+
+function CreateChamberForm({
+  notify,
+  fail,
+  onCreated,
+}: {
+  notify: (message: string) => void;
+  fail: (message: string) => void;
+  onCreated: () => void;
+}) {
+  const [chamberName, setChamberName] = useState("");
+  const [ownerName, setOwnerName] = useState("");
+  const [ownerEmail, setOwnerEmail] = useState("");
+  const [ownerPassword, setOwnerPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function create(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const res = await fetch("/api/admin/chambers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chamberName,
+          ownerName,
+          ownerEmail,
+          ownerPassword,
+        }),
+      });
+      const data: unknown = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(
+          (data as { error?: string } | null)?.error ??
+            "Chamber তৈরি করা যায়নি।",
+        );
+      }
+      setChamberName("");
+      setOwnerName("");
+      setOwnerEmail("");
+      setOwnerPassword("");
+      onCreated();
+      notify(
+        "Chamber আর Owner অ্যাকাউন্ট তৈরি হয়েছে — Owner এখন চেম্বার লগইন দিয়ে ঢুকতে পারবেন।",
+      );
+    } catch (err) {
+      fail(err instanceof Error ? err.message : "কাজটি করা যায়নি।");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <motion.section
+      initial={{ opacity: 0, y: 18 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: 0.06 }}
+      className={`${cardCls} mt-4`}
+    >
+      <div className="flex items-center gap-3">
+        <IconBadge tone="gold" size="sm">
+          <UserPlusIcon className="h-5 w-5" />
+        </IconBadge>
+        <h2 className="font-display text-lg font-bold">
+          নতুন Chamber-কে Access দিন
+        </h2>
+      </div>
+      <p className="bn-text mt-2 text-sm text-emerald-900/60 dark:text-emerald-100/60">
+        Chamber আর তার Owner (মালিক)-এর লগইন একসাথে তৈরি হবে। Owner
+        নিজে <span className="font-semibold">চেম্বার লগইন</span> দিয়ে
+        ঢুকে তার Staff আর Doctor-দের অ্যাকাউন্ট বানাবেন।
+      </p>
+      <form className="mt-4 space-y-3" onSubmit={(e) => void create(e)}>
+        <div>
+          <label className={labelCls}>
+            <BuildingIcon />
+            Chamber / Clinic-এর নাম
+          </label>
+          <input
+            className={inputCls}
+            value={chamberName}
+            onChange={(e) => setChamberName(e.target.value)}
+            placeholder="যেমন: City Diagnostic Chamber"
+            required
+          />
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className={labelCls}>
+              <UserPlusIcon />
+              Owner-এর নাম
+            </label>
+            <input
+              className={inputCls}
+              value={ownerName}
+              onChange={(e) => setOwnerName(e.target.value)}
+              required
+            />
+          </div>
+          <div>
+            <label className={labelCls}>
+              <SlidersIcon />
+              Owner-এর ইমেইল (লগইনের জন্য)
+            </label>
+            <input
+              className={inputCls}
+              type="email"
+              value={ownerEmail}
+              onChange={(e) => setOwnerEmail(e.target.value)}
+              required
+            />
+          </div>
+        </div>
+        <div>
+          <label className={labelCls}>
+            <LogoutIcon />
+            Owner-এর পাসওয়ার্ড (কমপক্ষে ৮ অক্ষর)
+          </label>
+          <input
+            className={inputCls}
+            type="password"
+            value={ownerPassword}
+            onChange={(e) => setOwnerPassword(e.target.value)}
+            autoComplete="new-password"
+            minLength={8}
+            required
+          />
+        </div>
+        <motion.button
+          whileTap={{ scale: 0.97 }}
+          type="submit"
+          disabled={busy}
+          className="shadow-glow-gold font-display inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-gold-400 to-gold-500 py-2.5 font-extrabold text-amber-950 ring-1 ring-white/40 transition hover:brightness-105 disabled:opacity-40"
+        >
+          <UserPlusIcon className="h-5 w-5" />
+          {busy ? "তৈরি হচ্ছে…" : "Chamber + Owner তৈরি করুন"}
+        </motion.button>
+      </form>
+    </motion.section>
+  );
+}
+
+/* ── All login accounts, across chambers ─────────────────────── */
+
+function AccountsSection({
+  accounts,
+  chambers,
+  chamberName,
+  selfId,
+  notify,
+  fail,
+  onChanged,
+}: {
+  accounts: AccountItem[];
+  chambers: ChamberItem[];
+  chamberName: (id: string | null) => string;
+  selfId: string | null;
+  notify: (message: string) => void;
+  fail: (message: string) => void;
+  onChanged: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [role, setRole] = useState("OWNER");
+  const [chamberId, setChamberId] = useState("");
+  const [doctorId, setDoctorId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+
+  const effectiveChamberId =
+    chamberId || chambers[0]?.id || "main";
+  const doctorOptions =
+    chambers.find((c) => c.id === effectiveChamberId)?.doctors ?? [];
+
+  async function create(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const res = await fetch("/api/accounts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          email,
+          password,
+          role,
+          chamberId: role === "SUPER_ADMIN" ? undefined : effectiveChamberId,
+          doctorId: role === "DOCTOR" ? doctorId : undefined,
+        }),
+      });
+      const data: unknown = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(
+          (data as { error?: string } | null)?.error ??
+            "অ্যাকাউন্ট তৈরি করা যায়নি।",
+        );
+      }
+      setName("");
+      setEmail("");
+      setPassword("");
+      setRole("OWNER");
+      setDoctorId("");
+      onChanged();
+      notify("নতুন অ্যাকাউন্ট তৈরি হয়েছে।");
+    } catch (err) {
+      fail(err instanceof Error ? err.message : "কাজটি করা যায়নি।");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(id: string) {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/accounts?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      const data: unknown = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(
+          (data as { error?: string } | null)?.error ?? "মোছা যায়নি।",
+        );
+      }
+      onChanged();
+      notify("অ্যাকাউন্ট মুছে ফেলা হয়েছে।");
+    } catch (err) {
+      fail(err instanceof Error ? err.message : "কাজটি করা যায়নি।");
+    } finally {
+      setBusy(false);
+      setConfirmingId(null);
+    }
+  }
+
+  return (
+    <motion.section
+      initial={{ opacity: 0, y: 18 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: 0.12 }}
+      className={`${cardCls} mt-4`}
+    >
+      <div className="flex items-center gap-3">
+        <IconBadge tone="emerald" size="sm">
+          <UsersIcon className="h-5 w-5" />
+        </IconBadge>
+        <h2 className="font-display text-lg font-bold">লগইন অ্যাকাউন্ট</h2>
+        <span className="font-num ml-auto rounded-full bg-emerald-600/10 px-2.5 py-1 text-sm font-extrabold text-emerald-700 ring-1 ring-emerald-600/15 dark:text-emerald-200">
+          {bn(accounts.length)}টি
+        </span>
+      </div>
+
+      {accounts.length > 0 && (
+        <ul className="mt-3.5 space-y-2">
+          {accounts.map((a) => (
+            <li
+              key={a.id}
+              className="flex items-center gap-2 rounded-2xl bg-emerald-600/[0.06] px-3.5 py-2.5 ring-1 ring-emerald-600/10 dark:bg-white/5 dark:ring-white/10"
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-semibold">
+                  {a.name}
+                  {a.id === selfId && (
+                    <span className="ml-2 rounded-full bg-gold-400/25 px-2 py-0.5 text-xs font-bold text-gold-700 ring-1 ring-gold-500/30 dark:text-gold-300">
+                      আপনি
+                    </span>
+                  )}
+                </span>
+                <span className="block truncate text-xs text-emerald-900/60 dark:text-emerald-100/60">
+                  {a.email} • {chamberName(a.chamberId)}
+                </span>
+              </span>
+              <span className="shrink-0 rounded-full bg-emerald-600/10 px-2.5 py-1 text-xs font-bold text-emerald-700 ring-1 ring-emerald-600/15 dark:text-emerald-200">
+                {ROLE_LABELS[a.role] ?? a.role}
+              </span>
+              {a.id !== selfId &&
+                (confirmingId === a.id ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void remove(a.id)}
+                      className="shrink-0 rounded-xl bg-coral-500 px-2.5 py-1.5 text-xs font-bold text-white disabled:opacity-40"
+                    >
+                      সত্যিই মুছুন
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setConfirmingId(null)}
+                      className="shrink-0 rounded-xl border border-emerald-600/40 px-2.5 py-1.5 text-xs font-bold text-emerald-700 disabled:opacity-40 dark:text-emerald-200"
+                    >
+                      না
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    title="অ্যাকাউন্ট মুছুন"
+                    aria-label={`${a.name}-এর অ্যাকাউন্ট মুছুন`}
+                    disabled={busy}
+                    onClick={() => setConfirmingId(a.id)}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-coral-500/10 ring-1 ring-coral-500/25 transition hover:bg-coral-500 hover:text-white disabled:opacity-40"
+                  >
+                    <XIcon className="h-4 w-4" />
+                  </button>
+                ))}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <form className="mt-4 space-y-3" onSubmit={(e) => void create(e)}>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className={labelCls}>
+              <UserPlusIcon />
+              নাম
+            </label>
+            <input
+              className={inputCls}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              required
+            />
+          </div>
+          <div>
+            <label className={labelCls}>
+              <SlidersIcon />
+              ইমেইল (লগইনের জন্য)
+            </label>
+            <input
+              className={inputCls}
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              required
+            />
+          </div>
+        </div>
+        <div>
+          <label className={labelCls}>
+            <LogoutIcon />
+            পাসওয়ার্ড (কমপক্ষে ৮ অক্ষর)
+          </label>
+          <input
+            className={inputCls}
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete="new-password"
+            minLength={8}
+            required
+          />
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className={labelCls}>
+              <UsersIcon />
+              ভূমিকা (Role)
+            </label>
+            <select
+              className={inputCls}
+              value={role}
+              onChange={(e) => setRole(e.target.value)}
+            >
+              <option value="OWNER">Owner (মালিক)</option>
+              <option value="STAFF">Staff (রিসেপশন)</option>
+              <option value="DOCTOR">Doctor (ডাক্তার)</option>
+              <option value="SUPER_ADMIN">Super Admin</option>
+            </select>
+          </div>
+          {role !== "SUPER_ADMIN" && (
+            <div>
+              <label className={labelCls}>
+                <BuildingIcon />
+                কোন Chamber-এর?
+              </label>
+              <select
+                className={inputCls}
+                value={effectiveChamberId}
+                onChange={(e) => {
+                  setChamberId(e.target.value);
+                  setDoctorId("");
+                }}
+              >
+                {chambers.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+        {role === "DOCTOR" && (
+          <div>
+            <label className={labelCls}>
+              <StethoscopeIcon />
+              কোন ডাক্তারের অ্যাকাউন্ট?
+            </label>
+            <select
+              className={inputCls}
+              value={doctorId}
+              onChange={(e) => setDoctorId(e.target.value)}
+              required
+            >
+              <option value="">— ডাক্তার বেছে নিন —</option>
+              {doctorOptions.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        <motion.button
+          whileTap={{ scale: 0.97 }}
+          type="submit"
+          disabled={busy}
+          className="shadow-glow font-display inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 py-2.5 font-bold text-white ring-1 ring-white/30 transition hover:brightness-110 disabled:opacity-40"
+        >
+          <UserPlusIcon className="h-5 w-5" />
+          {busy ? "তৈরি হচ্ছে…" : "অ্যাকাউন্ট তৈরি করুন"}
+        </motion.button>
+      </form>
+    </motion.section>
+  );
+}

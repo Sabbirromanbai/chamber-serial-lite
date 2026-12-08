@@ -11,9 +11,10 @@ import {
 } from "@/lib/legacy-auth";
 
 /**
- * Login gate for the dashboard, the QR poster, and every MUTATING API
- * route. The patient page, homepage and the read-only state API stay
- * public, always.
+ * Login gate for the dashboard, the QR poster, the admin panel (via
+ * its own /admin/login door) and every MUTATING API route. The
+ * landing page, patient page and the read-only state API stay public,
+ * always.
  *
  * Modes (see auth-config.ts):
  *  - Better Auth mode: an optimistic session-cookie check here (fast,
@@ -34,6 +35,7 @@ const PROTECTED_API_PREFIXES = [
   "/api/notice",
   "/api/day",
   "/api/accounts",
+  "/api/admin",
   // /api/setup is deliberately NOT gated here: the first-run setup must
   // be reachable without a session. Its route enforces the real rule
   // (it only works while zero user accounts exist).
@@ -51,10 +53,20 @@ function loginRedirect(request: NextRequest, pathname: string) {
   return NextResponse.redirect(loginUrl);
 }
 
+/** The admin panel has its OWN door: /admin/login, never /login. */
+function adminLoginRedirect(request: NextRequest, pathname: string) {
+  const loginUrl = new URL("/admin/login", request.url);
+  loginUrl.searchParams.set("next", pathname);
+  return NextResponse.redirect(loginUrl);
+}
+
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const isPageGate =
     pathname.startsWith("/dashboard") || pathname.startsWith("/poster");
+  const isAdminPage =
+    pathname === "/admin" || pathname.startsWith("/admin/");
+  const isAdminLogin = pathname === "/admin/login";
   const isApiGate =
     pathname.startsWith("/api/") &&
     !pathname.startsWith("/api/auth/") &&
@@ -69,6 +81,17 @@ export async function middleware(request: NextRequest) {
       if (sessionCookie)
         return NextResponse.redirect(new URL("/dashboard", request.url));
       return NextResponse.next();
+    }
+    if (isAdminLogin) {
+      if (sessionCookie)
+        return NextResponse.redirect(new URL("/admin", request.url));
+      return NextResponse.next();
+    }
+    if (isAdminPage) {
+      // Optimistic cookie check only — AdminPanel + the admin APIs
+      // verify the real SUPER_ADMIN role on the server.
+      if (sessionCookie) return NextResponse.next();
+      return adminLoginRedirect(request, pathname);
     }
     if (isPageGate) {
       if (sessionCookie) return NextResponse.next();
@@ -95,7 +118,12 @@ export async function middleware(request: NextRequest) {
         return NextResponse.redirect(new URL("/dashboard", request.url));
       return NextResponse.next();
     }
-    if (isPageGate) {
+    if (isAdminLogin) {
+      // No user accounts exist in legacy mode — the admin door leads
+      // to the one login there is.
+      return NextResponse.redirect(new URL("/login", request.url));
+    }
+    if (isAdminPage || isPageGate) {
       if (authed) return NextResponse.next();
       return loginRedirect(request, pathname);
     }
@@ -114,5 +142,11 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/dashboard/:path*", "/poster", "/login", "/api/:path*"],
+  matcher: [
+    "/dashboard/:path*",
+    "/poster",
+    "/login",
+    "/admin/:path*",
+    "/api/:path*",
+  ],
 };

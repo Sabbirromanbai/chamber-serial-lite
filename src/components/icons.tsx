@@ -730,3 +730,53 @@ export function LogoutIcon({ className = "h-6 w-6" }: IconProps) {
     </svg>
   );
 }
+
+export function ShieldIcon({ className = "h-6 w-6" }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden>
+      <path
+        d="M12 2.6 4.8 5.2v6.1c0 4.6 3 8.4 7.2 10.1 4.2-1.7 7.2-5.5 7.2-10.1V5.2L12 2.6Z"
+        fill={G100}
+        stroke={G600}
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+      <path
+        d="m8.6 11.8 2.4 2.4 4.4-4.6"
+        fill="none"
+        stroke={E600}
+        strokeWidth="2.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="12" cy="5.4" r="1.05" fill={C500} />
+    </svg>
+  );
+}
+
+export function BuildingIcon({ className = "h-6 w-6" }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden>
+      <path
+        d="M5 21V5.2A1.7 1.7 0 0 1 6.7 3.5h6.6A1.7 1.7 0 0 1 15 5.2V21"
+        fill="none"
+        stroke={E600}
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+      <path
+        d="M15 9.5h2.8A1.7 1.7 0 0 1 19.5 11.2V21"
+        fill="none"
+        stroke={G600}
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+      <path d="M3 21h18" stroke={C600} strokeWidth="1.9" strokeLinecap="round" />
+      <rect x="7.4" y="6.6" width="2.1" height="2.1" rx="0.55" fill={G400} />
+      <rect x="10.9" y="6.6" width="2.1" height="2.1" rx="0.55" fill={E500} />
+      <rect x="7.4" y="10.6" width="2.1" height="2.1" rx="0.55" fill={E500} />
+      <rect x="10.9" y="10.6" width="2.1" height="2.1" rx="0.55" fill={G400} />
+      <rect x="9.2" y="15.4" width="2.6" height="5.6" rx="0.7" fill={C500} />
+    </svg>
+  );
+}

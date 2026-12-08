@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import useSWR from "swr";
 import { AnimatePresence, motion } from "framer-motion";
 import type { DoctorDTO, QueueState } from "@/lib/queue";
@@ -40,6 +41,7 @@ import {
   QrIcon,
   RequeueIcon,
   SaveIcon,
+  ShieldIcon,
   SlidersIcon,
   StethoscopeIcon,
   UserPlusIcon,
@@ -377,6 +379,15 @@ export default function Dashboard() {
                 <p className="bn-text mt-0.5 truncate text-xs font-semibold text-gold-200">
                   {viewer.name} • {ROLE_LABELS[viewer.role] ?? viewer.role}
                 </p>
+              )}
+              {viewer?.role === "SUPER_ADMIN" && (
+                <Link
+                  href="/admin"
+                  className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-gold-400/20 px-3 py-1.5 text-xs font-bold text-gold-200 ring-1 ring-gold-300/40 backdrop-blur transition hover:bg-gold-400/35"
+                >
+                  <ShieldIcon className="h-4 w-4" />
+                  Admin Panel — সব Chamber manage করুন
+                </Link>
               )}
             </div>
           </div>

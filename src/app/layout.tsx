@@ -20,9 +20,9 @@ const bodyFont = Hind_Siliguri({
 });
 
 export const metadata: Metadata = {
-  title: "Chamber Serial Lite — লাইভ সিরিয়াল",
+  title: "Chamber Serial Lite — Chamber-এর Live Serial Management",
   description:
-    "ডাক্তারের চেম্বারের লাইভ সিরিয়াল — রোগী ঘরে বসেই দেখুন এখন কত নম্বর চলছে।",
+    "ডাক্তারের chamber-এর জন্য live serial management — রোগী QR scan করেই নিজের serial দেখে, staff এক click-এ পরের রোগীকে call করে। খাতা ছাড়া, ঝামেলা ছাড়া।",
 };
 
 export default function RootLayout({
