@@ -56,55 +56,6 @@ export interface QueueState {
   notice: { delayMinutes: number; message: string; updatedAt: string } | null;
   doctors: DoctorDTO[];
   own: PatientDTO | null;
-  /** TEMPORARY rollout signal: true once the serial unique index exists. */
-  serialUniqueIndex?: boolean;
-}
-
-let serialIndexPromise: Promise<boolean> | null = null;
-
-/**
- * TEMPORARY (multi-doctor rollout): create the (dayId, doctorId, serial)
- * unique index from the running app, with exactly the name Prisma would
- * give the schema's @@unique rule. The Cloudflare build runs
- * `prisma db push` without --accept-data-loss, and Prisma refuses to add
- * a unique rule to a table with data by itself — so the app creates the
- * identical index through its own database connection instead. Once the
- * index exists, the @@unique line returns to the schema, db push becomes
- * a no-op, and this helper is removed.
- *
- * Runs at most once per server instance; never throws (the queue must
- * keep working even if index creation hiccups).
- */
-function ensureSerialUniqueIndex(): Promise<boolean> {
-  if (!serialIndexPromise) {
-    serialIndexPromise = (async () => {
-      const url = process.env.DATABASE_URL ?? "";
-      if (!url.startsWith("postgres")) return false;
-      const createIndex = () =>
-        prisma.$executeRawUnsafe(
-          'CREATE UNIQUE INDEX IF NOT EXISTS "Patient_dayId_doctorId_serial_key" ON "Patient" ("dayId", "doctorId", "serial")',
-        );
-      try {
-        await createIndex();
-        return true;
-      } catch {
-        // Duplicate serials can block a unique index. All current data
-        // is demo data, so dropping the later copies (keeping the
-        // earliest) and retrying once is approved.
-        try {
-          await prisma.$executeRawUnsafe(
-            'DELETE FROM "Patient" a USING "Patient" b WHERE a."dayId" = b."dayId" AND a."doctorId" = b."doctorId" AND a."serial" = b."serial" AND (a."createdAt", a."id") > (b."createdAt", b."id")',
-          );
-          await createIndex();
-          return true;
-        } catch (err) {
-          console.error("serial unique index creation failed", err);
-          return false;
-        }
-      }
-    })();
-  }
-  return serialIndexPromise;
 }
 
 /** The single settings row, created with friendly defaults on first run. */
@@ -302,9 +253,7 @@ export async function getQueueState(own?: {
       notice: true,
     },
   });
-  const state = buildState(settings, doctors, day, own);
-  state.serialUniqueIndex = await ensureSerialUniqueIndex();
-  return state;
+  return buildState(settings, doctors, day, own);
 }
 
 /** Throw a friendly error when the day cannot accept queue changes. */
