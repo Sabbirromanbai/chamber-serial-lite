@@ -5,7 +5,7 @@ import Link from "next/link";
 import useSWR from "swr";
 import { AnimatePresence, motion } from "framer-motion";
 import { bn } from "@/lib/format";
-import { authClient } from "@/lib/auth-client";
+import { logoutEverywhere } from "@/lib/logout";
 import {
   AlertIcon,
   BuildingIcon,
@@ -140,12 +140,8 @@ export default function AdminPanel() {
   }
 
   async function logout() {
-    try {
-      if (me?.authConfigured) await authClient.signOut();
-      else await fetch("/api/auth/logout", { method: "POST" });
-    } catch {
-      // Going to the admin login either way is the safe move.
-    }
+    // Both sign-out paths, always — see Dashboard's logout.
+    await logoutEverywhere();
     window.location.href = "/admin/login";
   }
 

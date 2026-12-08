@@ -6,7 +6,7 @@ import useSWR from "swr";
 import { AnimatePresence, motion } from "framer-motion";
 import type { DoctorDTO, QueueState } from "@/lib/queue";
 import { fetcher, sendJson } from "@/lib/client";
-import { authClient } from "@/lib/auth-client";
+import { logoutEverywhere } from "@/lib/logout";
 import AccountsPanel from "./AccountsPanel";
 import { bn, dhakaTodayPretty, formatTime } from "@/lib/format";
 import { normalizeDigits } from "@/lib/search";
@@ -243,15 +243,9 @@ export default function Dashboard() {
   }
 
   async function logout() {
-    try {
-      if (me?.authConfigured) {
-        await authClient.signOut();
-      } else {
-        await fetch("/api/auth/logout", { method: "POST" });
-      }
-    } catch {
-      // Even if the call fails, going home is the safe move.
-    }
+    // Both sign-out paths, always — a surviving session cookie
+    // would bounce the next visitor of /login straight back in.
+    await logoutEverywhere();
     window.location.href = "/";
   }
 

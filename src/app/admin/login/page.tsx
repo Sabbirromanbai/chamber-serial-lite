@@ -11,6 +11,7 @@ import {
   StethoscopeIcon,
 } from "@/components/icons";
 import { authClient } from "@/lib/auth-client";
+import { logoutEverywhere } from "@/lib/logout";
 
 /**
  * The SEPARATE admin login (owner's locked entry flow). Only the
@@ -26,8 +27,12 @@ const inputCls =
 
 type Mode = "loading" | "better-auth" | "legacy" | "open";
 
+type CurrentUser = { name?: string; email?: string; role?: string } | null;
+
 export default function AdminLoginPage() {
   const [mode, setMode] = useState<Mode>("loading");
+  const [currentUser, setCurrentUser] = useState<CurrentUser>(null);
+  const [switching, setSwitching] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -40,7 +45,9 @@ export default function AdminLoginPage() {
         const me = (await res.json().catch(() => null)) as {
           authConfigured?: boolean;
           legacyMode?: boolean;
+          user?: CurrentUser;
         } | null;
+        setCurrentUser(me?.user ?? null);
         if (me?.authConfigured) setMode("better-auth");
         else if (me?.legacyMode) setMode("legacy");
         else setMode("open");
@@ -49,6 +56,14 @@ export default function AdminLoginPage() {
       }
     })();
   }, []);
+
+  /** Log the current account out, then show this form again. */
+  async function switchAccount() {
+    setSwitching(true);
+    await logoutEverywhere();
+    setCurrentUser(null);
+    setSwitching(false);
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -115,11 +130,54 @@ export default function AdminLoginPage() {
           </p>
         </div>
 
-        {mode === "better-auth" ? (
+        {mode === "better-auth" && currentUser?.role === "SUPER_ADMIN" ? (
+          <div className="shadow-panel relative mt-6 overflow-hidden rounded-[1.75rem] bg-gradient-to-br from-emerald-600 via-emerald-800 to-teal-950 p-5 text-center text-white ring-1 ring-white/25">
+            <p className="bn-text font-semibold">
+              আপনি ইতিমধ্যে Super Admin হিসেবে লগইন আছেন
+            </p>
+            <p className="bn-text mt-1 text-sm text-emerald-100/70">
+              {currentUser.name || currentUser.email}
+            </p>
+            <Link
+              href="/admin"
+              className="shadow-glow-gold font-display mt-4 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-gold-400 to-gold-500 py-3 text-lg font-extrabold text-amber-950 ring-1 ring-white/40 transition hover:brightness-105"
+            >
+              <ShieldIcon className="h-5 w-5" />
+              Admin Panel-এ যান
+            </Link>
+            <button
+              type="button"
+              onClick={() => void switchAccount()}
+              disabled={switching}
+              className="font-display mt-3 inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-white/30 bg-white/10 py-3 font-bold text-white transition hover:bg-white/20 disabled:opacity-40"
+            >
+              <LogoutIcon className="h-5 w-5" />
+              {switching
+                ? "লগআউট হচ্ছে…"
+                : "লগআউট করে অন্য অ্যাকাউন্টে লগইন করুন"}
+            </button>
+          </div>
+        ) : mode === "better-auth" ? (
           <form
             onSubmit={submit}
             className="shadow-panel relative mt-6 space-y-3 overflow-hidden rounded-[1.75rem] bg-gradient-to-br from-emerald-600 via-emerald-800 to-teal-950 p-5 text-white ring-1 ring-white/25"
           >
+            {currentUser && (
+              <p className="bn-text flex items-center justify-between gap-2 rounded-2xl border border-gold-400/40 bg-gold-500/15 px-3.5 py-2.5 text-sm font-semibold text-gold-200">
+                <span>
+                  আপনি এখন {currentUser.role} হিসেবে লগইন আছেন — Admin
+                  অ্যাকাউন্ট দিয়ে লগইন করলেই session বদলে যাবে।
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void switchAccount()}
+                  disabled={switching}
+                  className="shrink-0 rounded-xl border border-white/30 px-2.5 py-1 text-xs font-bold text-white transition hover:bg-white/20 disabled:opacity-40"
+                >
+                  লগআউট
+                </button>
+              </p>
+            )}
             <div
               className="pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-gold-300/80 to-transparent"
               aria-hidden

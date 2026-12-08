@@ -77,14 +77,12 @@ export async function middleware(request: NextRequest) {
   if (isBetterAuthEnabled()) {
     const sessionCookie = getSessionCookie(request);
 
-    if (pathname === "/login") {
-      if (sessionCookie)
-        return NextResponse.redirect(new URL("/dashboard", request.url));
-      return NextResponse.next();
-    }
-    if (isAdminLogin) {
-      if (sessionCookie)
-        return NextResponse.redirect(new URL("/admin", request.url));
+    // The login pages are NEVER auto-redirected, even with a live
+    // session cookie: each login page shows who is signed in and
+    // offers "continue" or "log out and use another account", so a
+    // signed-in user can always switch accounts (e.g. the owner
+    // testing a staff login on the same phone).
+    if (pathname === "/login" || isAdminLogin) {
       return NextResponse.next();
     }
     if (isAdminPage) {
@@ -114,8 +112,8 @@ export async function middleware(request: NextRequest) {
     );
 
     if (pathname === "/login") {
-      if (authed)
-        return NextResponse.redirect(new URL("/dashboard", request.url));
+      // Same rule as Better Auth mode: never auto-redirect away
+      // from the login page; the form simply signs in again.
       return NextResponse.next();
     }
     if (isAdminLogin) {

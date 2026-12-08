@@ -11,14 +11,26 @@ import {
   StethoscopeIcon,
 } from "@/components/icons";
 import { authClient } from "@/lib/auth-client";
+import { logoutEverywhere } from "@/lib/logout";
 
 const inputCls =
   "w-full rounded-2xl border border-emerald-900/10 bg-white px-3.5 py-3 text-base shadow-inner outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/20 dark:border-white/15 dark:bg-white/10";
 
 type Mode = "loading" | "better-auth" | "legacy" | "open";
 
+type CurrentUser = { name?: string; email?: string; role?: string } | null;
+
+const ROLE_LABEL: Record<string, string> = {
+  SUPER_ADMIN: "Super Admin",
+  OWNER: "Owner",
+  STAFF: "Staff",
+  DOCTOR: "Doctor",
+};
+
 export default function LoginPage() {
   const [mode, setMode] = useState<Mode>("loading");
+  const [currentUser, setCurrentUser] = useState<CurrentUser>(null);
+  const [switching, setSwitching] = useState(false);
   const [setupNeeded, setSetupNeeded] = useState(false);
   const [email, setEmail] = useState("");
   const [username, setUsername] = useState("");
@@ -36,7 +48,9 @@ export default function LoginPage() {
         const me = (await meRes.json().catch(() => null)) as {
           authConfigured?: boolean;
           legacyMode?: boolean;
+          user?: CurrentUser;
         } | null;
+        setCurrentUser(me?.user ?? null);
         const setup = (await setupRes.json().catch(() => null)) as {
           needed?: boolean;
         } | null;
@@ -75,6 +89,15 @@ export default function LoginPage() {
       next && next.startsWith("/") && !next.startsWith("/admin")
         ? next
         : "/dashboard";
+  }
+
+  /** Log the current account out, then show the form again so a
+   *  different chamber account can sign in on this same device. */
+  async function switchAccount() {
+    setSwitching(true);
+    await logoutEverywhere();
+    setCurrentUser(null);
+    setSwitching(false);
   }
 
   async function submit(e: React.FormEvent) {
@@ -139,7 +162,40 @@ export default function LoginPage() {
           </p>
         </div>
 
-        {mode === "open" ? (
+        {mode === "better-auth" && currentUser ? (
+          <div className="relative mt-6 overflow-hidden rounded-[1.75rem] border border-white/50 bg-white/80 p-5 text-center shadow-lift backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.07]">
+            <p className="bn-text font-semibold">
+              আপনি ইতিমধ্যে লগইন আছেন
+            </p>
+            <p className="bn-text mt-1 text-sm text-emerald-900/60 dark:text-emerald-100/60">
+              {currentUser.name || currentUser.email}
+              {currentUser.role
+                ? ` — ${ROLE_LABEL[currentUser.role] ?? currentUser.role}`
+                : ""}
+            </p>
+            <button
+              type="button"
+              onClick={() => void goNext()}
+              className="shadow-glow font-display mt-4 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 py-3 text-lg font-bold text-white ring-1 ring-white/30 transition hover:brightness-110"
+            >
+              <StethoscopeIcon className="h-5 w-5" />
+              {currentUser.role === "SUPER_ADMIN"
+                ? "Admin Panel-এ যান"
+                : "ড্যাশবোর্ডে যান"}
+            </button>
+            <button
+              type="button"
+              onClick={() => void switchAccount()}
+              disabled={switching}
+              className="font-display mt-3 inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-emerald-600/40 bg-white/70 py-3 font-bold text-emerald-800 transition hover:bg-white disabled:opacity-40 dark:bg-white/10 dark:text-emerald-100"
+            >
+              <LogoutIcon className="h-5 w-5" />
+              {switching
+                ? "লগআউট হচ্ছে…"
+                : "লগআউট করে অন্য অ্যাকাউন্টে লগইন করুন"}
+            </button>
+          </div>
+        ) : mode === "open" ? (
           <div className="relative mt-6 overflow-hidden rounded-[1.75rem] border border-white/50 bg-white/80 p-5 text-center shadow-lift backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.07]">
             <p className="bn-text font-semibold">
               লগইন এখনো চালু হয়নি — ড্যাশবোর্ড এখন খোলা আছে।
