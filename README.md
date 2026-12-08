@@ -85,34 +85,40 @@ npm run start
 
 কোনো seed লাগে না — প্রথমবার চালালেই settings আর আজকের দিন নিজে থেকে তৈরি হয়ে যায়। dashboard-এর "চেম্বারের তথ্য" থেকে নাম বদলে নিন।
 
-## Deployment (Render + Neon PostgreSQL)
+## Deployment (Cloudflare Workers + Neon PostgreSQL)
 
-Production stack: **Render** (app — plain Node server, কোনো platform adapter লাগে না) + **Neon** PostgreSQL (database)। Schema provider already `"postgresql"`।
+Production stack: **Cloudflare Workers** (app — OpenNext adapter দিয়ে Next.js Worker হিসেবে চলে) + **Neon** PostgreSQL (database)। Workers **কখনো ঘুমিয়ে পড়ে না** — free plan-এই always-on, কোনো keep-alive লাগে না।
 
 **ধাপ ১ — Database (Neon, একবার)**
 1. [neon.tech](https://neon.tech)-এ free account খুলে একটা নতুন PostgreSQL project বানান।
 2. সেখান থেকে **connection string** কপি করুন — দেখতে এমন: `postgresql://USER:PASSWORD@HOST/DATABASE?sslmode=require`
+3. Table তৈরি/আপডেট করুন (নিজের PC থেকে — repo folder-এ `.env` ফাইলে আসল `DATABASE_URL` বসিয়ে): `npx prisma db push`
+   (Runtime-এ app Neon-এর serverless driver দিয়ে query করে — Workers-এ Prisma-র Rust engine চলতে পারে না বলে। `db push`/migration সবসময় Node থেকে চলে, আগের মতোই।)
 
-**ধাপ ২ — Render Web Service তৈরি**
-1. [render.com](https://render.com)-এ GitHub দিয়ে sign in করুন → **New → Web Service** → এই repo (`Sabbirromanbai/chamber-serial-lite`) connect করুন।
-2. Settings ঠিক এভাবে বসান:
-   - **Build Command:** `npm install && npx prisma db push && npm run build`  ← `db push` ধাপটাই Neon-এ সব table বানিয়ে/আপডেট করে দেয় (এই project-এ migration history ব্যবহার হয় না)
-   - **Start Command:** `npm run start`
-3. **Environment**-এ যোগ করুন:
-   - `DATABASE_URL` = ধাপ ১-এর Neon connection string
-   - `STAFF_USERNAME` = স্টাফ লগইনের username (না দিলে default `admin`)
-   - `STAFF_PASSWORD` = স্টাফ লগইনের password — **এটা সেট করলেই dashboard-এর লগইন gate চালু হবে**; সেট না থাকলে dashboard খোলা থাকবে (fail-safe)
-4. **Create Web Service** চাপুন। Build শেষ হলেই live URL পাবেন (`https://chamber-serial-lite-....onrender.com`)।
+**ধাপ ২ — Cloudflare-এ deploy**
+1. একবার login করুন (যেই Cloudflare account-এ GasHisab আছে): `npx wrangler login`
+2. Secrets সেট করুন (একবারই — অথবা Cloudflare dashboard → Workers & Pages → `chamber-serial-lite` → Settings → Variables and Secrets):
+   ```bash
+   npx wrangler secret put DATABASE_URL
+   npx wrangler secret put STAFF_USERNAME   # না দিলে default "admin"
+   npx wrangler secret put STAFF_PASSWORD   # এটা সেট করলেই dashboard-এর লগইন gate চালু হবে
+   ```
+3. Deploy: `npm run deploy` (= `opennextjs-cloudflare build` + `wrangler deploy`)
+   Live URL হবে: `https://chamber-serial-lite.<আপনার-account>.workers.dev`
 
 কোনো seed লাগে না — প্রথমবার চালালেই settings আর আজকের দিন নিজে থেকে তৈরি হয়ে যায়।
 
-> 💤 **Render free plan দিয়ে শুরু:** free service ~১৫ মিনিট idle থাকলে ঘুমিয়ে পড়ে, পরের প্রথম request-এ জাগতে ~১ মিনিট লাগতে পারে — launch-এর সময় এটা মেনে নেওয়া যায় (খরচ শূন্য)। চাইলে GasHisab-এর মতো একটা keep-alive ping দিয়ে chamber-এর সময়টুকু জাগিয়ে রাখা যায়। প্রথম paying customer এলেই **Render Starter ($7/মাস, always-on)**-এ উঠে যাওয়া যাবে — এটা শুধু plan বদলানো, কোনো rebuild লাগবে না (বিকল্প: Railway)।
+> ℹ️ **Workers free plan-এর সীমা:** দিনে 100,000 request free; প্রতি request-এ **10 ms CPU time**। এই app-এর page-গুলো হালকা (static shell + ছোট API), তাই একটা chamber-এর স্বাভাবিক ব্যবহারে যথেষ্ট। পরে চাপ বাড়লে **Workers Paid ($5/মাস)**-এ CPU সীমা অনেক বেড়ে যায় — শুধু plan বদল, কোনো rebuild লাগবে না।
+
+Local-এ Workers runtime-এই test করতে: `npm run preview` (OpenNext build + wrangler dev)। শুধু UI দেখতে আগের মতো `npm run dev`-ও চলে।
 
 পরের ধাপগুলোর জন্য দেখুন [ROADMAP.md](ROADMAP.md)।
 
 ## Project structure
 
 ```
+wrangler.jsonc              Cloudflare Workers config (nodejs_compat, ASSETS)
+open-next.config.ts         OpenNext Cloudflare adapter config
 prisma/schema.prisma        Settings, Day, Patient (name/phone/reason/age), Notice models
 src/lib/queue.ts            Queue state + estimate হিসাবের মূল logic
 src/lib/search.ts           রোগীর নাম/সিরিয়াল lookup + ফোন mask

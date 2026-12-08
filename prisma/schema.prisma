@@ -4,7 +4,12 @@
 // can still run on SQLite or a local PostgreSQL — see README.md.
 
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  // driverAdapters: on Cloudflare Workers the Rust query engine cannot
+  // run, so queries go through the Neon serverless driver adapter
+  // (see src/lib/prisma.ts). Locally/CI, db push + migrations still use
+  // the regular engine against DATABASE_URL.
+  previewFeatures = ["driverAdapters"]
 }
 
 datasource db {

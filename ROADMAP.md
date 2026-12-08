@@ -10,7 +10,7 @@
 - দেরির ঘোষণা + আনুমানিক অপেক্ষার হিসাব
 - প্রতিদিন Asia/Dhaka তারিখে auto-reset, পুরনো দিন history
 - Production database: Neon PostgreSQL (Prisma, `db push` দিয়ে schema sync)
-- Hosting: **Render** Web Service (plain Node server), **free plan দিয়ে শুরু** — Build: `npm install && npx prisma db push && npm run build`, Start: `npm run start`। Free service ~১৫ মিনিট idle-এ ঘুমিয়ে পড়ে (~১ মিনিটে জাগে) — launch-এ চলবে; keep-alive ping দিয়ে chamber-hours-এ জাগিয়ে রাখা যায়। প্রথম paying customer এলে Starter ($7, always-on) বা Railway-তে যাওয়া শুধু config/plan বদল, rebuild নয়
+- Hosting: **Cloudflare Workers** (free plan) — OpenNext adapter দিয়ে Next.js Worker হিসেবে deploy হয় (`npm run deploy`); Workers কখনো ঘুমায় না, দিনে 100k request free, প্রতি request 10 ms CPU — পরে **Workers Paid ($5)** হলো upgrade পথ। Database Neon-এই থাকে; runtime query যায় Prisma-র Neon serverless driver দিয়ে (Rust engine Workers-এ চলে না), `db push` Node থেকে আগের মতোই
 
 ### স্টাফ লগইন (handover-এর জন্য যোগ হয়েছে ✅)
 - Env-based একক staff login (`STAFF_USERNAME` / `STAFF_PASSWORD`), httpOnly signed session cookie (৭ দিন), middleware দিয়ে `/dashboard`, `/poster` ও সব mutating API সুরক্ষিত; patient page ও read-only API সবসময় public

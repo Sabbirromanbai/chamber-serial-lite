@@ -2,8 +2,8 @@
  * Staff login for the dashboard — one chamber, one shared staff login.
  *
  * Credentials come from environment variables (STAFF_USERNAME /
- * STAFF_PASSWORD, set in the hosting dashboard — Render → Environment).
- * A successful login sets an httpOnly cookie holding an HMAC-signed
+ * STAFF_PASSWORD, set as Worker secrets — `wrangler secret put` or the
+ * Cloudflare dashboard). A successful login sets an httpOnly cookie holding an HMAC-signed
  * token (the password itself is the signing key and never leaves the
  * server).
  *
