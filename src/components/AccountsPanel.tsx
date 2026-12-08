@@ -37,7 +37,7 @@ const ROLE_LABELS: Record<string, string> = {
 };
 
 const inputCls =
-  "w-full rounded-2xl border border-emerald-900/10 bg-white px-3.5 py-2.5 text-base shadow-inner outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/20 dark:border-white/15 dark:bg-white/10";
+  "w-full rounded-2xl border-2 border-emerald-900/25 bg-white px-3.5 py-2.5 text-base text-emerald-950 shadow-[inset_0_2px_5px_rgba(4,47,46,0.10)] outline-none transition placeholder:text-emerald-900/35 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/25 dark:border-white/30 dark:bg-white/15 dark:text-white dark:placeholder:text-white/40";
 
 const labelCls =
   "mb-1 flex items-center gap-1.5 text-sm font-semibold text-emerald-950 dark:text-emerald-50 [&>svg]:h-[1.05rem] [&>svg]:w-[1.05rem]";

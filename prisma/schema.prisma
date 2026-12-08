@@ -52,6 +52,7 @@ model Doctor {
   updatedAt            DateTime @updatedAt
 
   patients Patient[]
+  notices  Notice[]
   chamber  Chamber? @relation(fields: [chamberId], references: [id], onDelete: SetNull)
   user     User?
 
@@ -158,7 +159,7 @@ model Day {
   updatedAt DateTime  @updatedAt
 
   patients Patient[]
-  notice   Notice?
+  notices  Notice[]
 }
 
 /// A patient in one day's queue.
@@ -189,15 +190,21 @@ model Patient {
   @@index([dayId, doctorId, status, sortOrder])
 }
 
-/// The day's delay announcement ("doctor is 30 minutes late").
-/// One notice per day; publishing again simply updates it.
+/// A delay announcement ("doctor is 30 minutes late") for one day.
+/// doctorId null = the whole chamber (all doctors); otherwise the
+/// notice belongs to that one doctor only. At most one notice per
+/// (day, scope) — enforced by the API's find-then-write upsert.
 model Notice {
   id           String   @id @default(cuid())
-  dayId        String   @unique
+  dayId        String
+  doctorId     String?
   delayMinutes Int
   message      String
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  day Day @relation(fields: [dayId], references: [id], onDelete: Cascade)
+  day    Day     @relation(fields: [dayId], references: [id], onDelete: Cascade)
+  doctor Doctor? @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+
+  @@index([dayId, doctorId])
 }

@@ -35,6 +35,7 @@ const PROTECTED_API_PREFIXES = [
   "/api/notice",
   "/api/day",
   "/api/accounts",
+  "/api/profile",
   "/api/admin",
   // /api/setup is deliberately NOT gated here: the first-run setup must
   // be reachable without a session. Its route enforces the real rule

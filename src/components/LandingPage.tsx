@@ -8,6 +8,7 @@ import type { QueueState } from "@/lib/queue";
 import { fetcher } from "@/lib/client";
 import { bn } from "@/lib/format";
 import { LiveDot } from "@/components/QueueBits";
+import ProfileMenu from "@/components/ProfileMenu";
 import {
   AnimatedIcon,
   BoltIcon,
@@ -101,13 +102,7 @@ export default function LandingPage() {
           </nav>
 
           <div className="ml-auto flex shrink-0 items-center gap-2">
-            <Link
-              href="/login"
-              className="font-display inline-flex items-center gap-1.5 rounded-xl border border-emerald-600/40 bg-white/70 px-3.5 py-2 text-sm font-bold text-emerald-800 shadow-card transition hover:bg-white dark:bg-white/10 dark:text-emerald-100 sm:px-4"
-            >
-              <LogoutIcon className="h-4 w-4" />
-              লগইন
-            </Link>
+            <ProfileMenu />
             <a
               href="#demo"
               className="shadow-glow-gold font-display hidden items-center gap-1.5 rounded-xl bg-gradient-to-r from-gold-400 to-gold-500 px-4 py-2 text-sm font-extrabold text-amber-950 ring-1 ring-white/40 transition hover:brightness-105 sm:inline-flex"

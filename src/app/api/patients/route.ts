@@ -30,6 +30,9 @@ export async function POST(request: Request) {
 
     if (!name || name.length > 80)
       throw new Error("রোগীর নাম ঠিক করে লিখুন।");
+    // Name AND phone are both mandatory (owner's rule, 2026-12-08):
+    // the phone's last digits tell same-name patients apart.
+    if (!phone) throw new Error("রোগীর ফোন নম্বর দিন — এটি অবশ্যই লাগবে।");
     if (phone.length > 25) throw new Error("ফোন নম্বরটি বেশি বড়।");
     if (reason.length > 120) throw new Error("সমস্যার বর্ণনা বেশি বড়।");
     if (age !== null && (age < 0 || age > 130))

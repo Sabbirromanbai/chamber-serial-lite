@@ -24,6 +24,7 @@ export async function GET(request: Request) {
             id: user.id,
             name: user.name,
             email: user.email,
+            image: user.image,
             role: user.role,
             chamberId: user.chamberId,
             doctorId: user.doctorId,

@@ -87,14 +87,42 @@ async function jsonFetcher<T>(url: string): Promise<T> {
   return data as T;
 }
 
+/**
+ * Inputs must LOOK like inputs (owner's rule): a clear 2px border, a
+ * solid background and an inset shadow, so a box never blends into
+ * the glass card behind it.
+ */
 const inputCls =
-  "w-full rounded-2xl border border-emerald-900/10 bg-white px-3.5 py-2.5 text-base shadow-inner outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/20 dark:border-white/15 dark:bg-white/10";
+  "w-full rounded-2xl border-2 border-emerald-900/25 bg-white px-3.5 py-2.5 text-base text-emerald-950 shadow-[inset_0_2px_5px_rgba(4,47,46,0.10)] outline-none transition placeholder:text-emerald-900/35 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/25 dark:border-white/30 dark:bg-white/15 dark:text-white dark:placeholder:text-white/40";
+
+const selectCls = `${inputCls} appearance-none pr-10`;
 
 const cardCls =
   "relative overflow-hidden rounded-[1.75rem] border border-white/50 bg-white/80 p-4 shadow-lift backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.07] sm:p-5";
 
 const labelCls =
   "mb-1 flex items-center gap-1.5 text-sm font-semibold text-emerald-950 dark:text-emerald-50 [&>svg]:h-[1.05rem] [&>svg]:w-[1.05rem]";
+
+/** The dashboard's sections — one open at a time, never a long mess. */
+type DashView = "queue" | "add" | "notice" | "doctors" | "settings" | "accounts";
+
+/** Little chevron for the custom-styled <select> boxes. */
+function SelectChevron() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2.4}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="pointer-events-none absolute right-3 top-1/2 h-5 w-5 -translate-y-1/2 opacity-60"
+      aria-hidden
+    >
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}
 
 export default function Dashboard() {
   const { data, error, mutate } = useSWR<QueueState>("/api/state", fetcher, {
@@ -114,6 +142,7 @@ export default function Dashboard() {
   const canManage =
     !viewer || viewer.role === "SUPER_ADMIN" || viewer.role === "OWNER";
 
+  const [view, setView] = useState<DashView>("queue");
   const [busy, setBusy] = useState<string>("");
   const [actionError, setActionError] = useState<string>("");
   const [copied, setCopied] = useState(false);
@@ -130,7 +159,8 @@ export default function Dashboard() {
     null,
   );
 
-  // Add-doctor form
+  // Add-doctor form (collapsed until the button is tapped)
+  const [showAddDoctor, setShowAddDoctor] = useState(false);
   const [newDocName, setNewDocName] = useState("");
   const [newDocDegrees, setNewDocDegrees] = useState("");
   const [newDocSpecialty, setNewDocSpecialty] = useState("");
@@ -145,28 +175,25 @@ export default function Dashboard() {
     toastTimer.current = window.setTimeout(() => setToast(""), 3500);
   }
 
-  // Add-patient form
+  // Add-patient form — the doctor is picked from the dropdown here,
+  // independent of (but kept in sync with) the queue tab.
+  const [formDoctorId, setFormDoctorId] = useState<string | null>(null);
   const [patientName, setPatientName] = useState("");
   const [patientPhone, setPatientPhone] = useState("");
   const [patientReason, setPatientReason] = useState("");
   const [patientAge, setPatientAge] = useState("");
   const [lastAdded, setLastAdded] = useState<number | null>(null);
 
-  // Notice form
+  // Notice form — scope "" means the whole chamber (all doctors).
+  const [noticeScope, setNoticeScope] = useState<string>("");
   const [delay, setDelay] = useState(30);
   const [noticeMessage, setNoticeMessage] = useState("");
-  const noticeInit = useRef(false);
 
   useEffect(() => {
     if (data && !settingsInit.current) {
       settingsInit.current = true;
       setChamberName(data.settings.chamberName);
       setChamberAddress(data.settings.chamberAddress ?? "");
-    }
-    if (data?.notice && !noticeInit.current) {
-      noticeInit.current = true;
-      setDelay(data.notice.delayMinutes);
-      setNoticeMessage(data.notice.message);
     }
   }, [data]);
 
@@ -225,13 +252,17 @@ export default function Dashboard() {
       });
       await mutate(next, { revalidate: false });
       const created = next.doctors[next.doctors.length - 1];
-      if (created) setSelectedDoctorId(created.id);
+      if (created) {
+        setSelectedDoctorId(created.id);
+        setFormDoctorId(created.id);
+      }
       setNewDocName("");
       setNewDocDegrees("");
       setNewDocSpecialty("");
       setNewDocExperience("");
       setNewDocPhotoUrl("");
       setNewDocAvg("10");
+      setShowAddDoctor(false);
       showToast("নতুন ডাক্তার যোগ হয়েছে।");
     } catch (err) {
       setActionError(
@@ -290,6 +321,35 @@ export default function Dashboard() {
     visibleDoctors[0] ??
     data.doctors[0];
 
+  // The doctor the add-patient form will file under (dropdown choice,
+  // kept in step with the queue tab until the form picks another).
+  const formDoctor =
+    visibleDoctors.find((d) => d.id === (formDoctorId ?? doctor.id)) ??
+    doctor;
+
+  // The notice the form is editing right now (its scope's live one).
+  const scopeNotice =
+    noticeScope === ""
+      ? data.notice
+      : (data.doctors.find((d) => d.id === noticeScope)?.notice ?? null);
+
+  /** Pick a queue tab — the add-patient dropdown follows along. */
+  function pickDoctor(id: string) {
+    setSelectedDoctorId(id);
+    setFormDoctorId(id);
+  }
+
+  /** Switch the notice scope and prefill the form from its notice. */
+  function pickScope(scope: string, doctorsNow: DoctorDTO[]) {
+    setNoticeScope(scope);
+    const existing =
+      scope === ""
+        ? data?.notice
+        : (doctorsNow.find((d) => d.id === scope)?.notice ?? null);
+    setDelay(existing?.delayMinutes ?? 30);
+    setNoticeMessage(existing?.message ?? "");
+  }
+
   const summaryText = [
     `📋 ${data.settings.chamberName} — দিনের হিসাব`,
     `${doctor.name}`,
@@ -309,8 +369,55 @@ export default function Dashboard() {
     }
   }
 
+  // Sections this viewer may open (server enforces the same rules).
+  const navItems: { key: DashView; label: string; icon: React.ReactNode }[] = [
+    {
+      key: "queue",
+      label: "সিরিয়াল",
+      icon: <ListIcon className="h-6 w-6" />,
+    },
+    ...(canWorkQueue
+      ? [
+          {
+            key: "add" as DashView,
+            label: "নতুন রোগী",
+            icon: <UserPlusIcon className="h-6 w-6" />,
+          },
+          {
+            key: "notice" as DashView,
+            label: "ঘোষণা",
+            icon: <BellIcon className="h-6 w-6" />,
+          },
+        ]
+      : []),
+    ...(canManage
+      ? [
+          {
+            key: "doctors" as DashView,
+            label: "ডাক্তারগণ",
+            icon: <StethoscopeIcon className="h-6 w-6" />,
+          },
+          {
+            key: "settings" as DashView,
+            label: "সেটিংস",
+            icon: <SlidersIcon className="h-6 w-6" />,
+          },
+        ]
+      : []),
+    ...(canManage && me?.authConfigured
+      ? [
+          {
+            key: "accounts" as DashView,
+            label: "অ্যাকাউন্ট",
+            icon: <UsersIcon className="h-6 w-6" />,
+          },
+        ]
+      : []),
+  ];
+  const activeView = navItems.some((n) => n.key === view) ? view : "queue";
+
   return (
-    <div className="mx-auto w-full max-w-3xl px-3 pb-16 sm:px-4">
+    <div className="mx-auto w-full max-w-6xl px-3 sm:px-4 lg:flex lg:items-start lg:gap-5">
       {/* ── Toast (success feedback, top centre) ─────── */}
       <AnimatePresence>
         {toast && (
@@ -329,857 +436,1096 @@ export default function Dashboard() {
           </motion.div>
         )}
       </AnimatePresence>
-      {/* ── Command-centre header ───────────────────── */}
-      <motion.header
-        initial={{ opacity: 0, y: 22 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ type: "spring", stiffness: 110, damping: 17 }}
-        className="shadow-panel relative mt-3 overflow-hidden rounded-[2.2rem] bg-gradient-to-br from-emerald-500 via-emerald-700 to-teal-950 px-5 pb-6 pt-5 text-white ring-1 ring-white/25"
-      >
-        <div className="dot-grid pointer-events-none absolute inset-0 opacity-60" aria-hidden />
-        <div className="animate-drift pointer-events-none absolute -right-10 -top-16 h-48 w-48 rounded-full bg-gold-400/30 blur-2xl" aria-hidden />
-        <div className="animate-drift pointer-events-none absolute -bottom-20 left-6 h-44 w-44 rounded-full bg-coral-500/25 blur-2xl [animation-delay:1.5s]" aria-hidden />
-        <div
-          className="pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-gold-300/80 to-transparent"
-          aria-hidden
-        />
-        <div className="relative">
+
+      {/* ── Sidebar (PC) — one tidy menu, sections on tap ── */}
+      <aside className="sticky top-4 mt-4 hidden w-60 shrink-0 lg:block">
+        <div className={cardCls}>
+          <p className="font-display px-1 text-sm font-extrabold uppercase tracking-wide text-emerald-900/50 dark:text-emerald-100/50">
+            মেনু
+          </p>
+          <nav className="mt-2.5 space-y-1.5" aria-label="ড্যাশবোর্ড মেনু">
+            {navItems.map((item) => (
+              <button
+                key={item.key}
+                onClick={() => setView(item.key)}
+                aria-current={activeView === item.key ? "page" : undefined}
+                className={`font-display flex w-full items-center gap-3 rounded-2xl px-3.5 py-3 text-left text-[0.95rem] font-bold transition active:scale-[0.98] ${
+                  activeView === item.key
+                    ? "shadow-glow bg-gradient-to-r from-emerald-500 to-teal-600 text-white ring-1 ring-white/30"
+                    : "text-emerald-900 hover:bg-emerald-600/10 dark:text-emerald-50 dark:hover:bg-white/10"
+                }`}
+              >
+                {item.icon}
+                {item.label}
+                {item.key === "queue" && doctor.counts.waiting > 0 && (
+                  <span
+                    className={`font-num ml-auto rounded-full px-2 py-0.5 text-xs font-extrabold ${
+                      activeView === "queue"
+                        ? "bg-white/20 text-white"
+                        : "bg-emerald-600/10 text-emerald-700 dark:text-emerald-200"
+                    }`}
+                  >
+                    {bn(doctor.counts.waiting)}
+                  </span>
+                )}
+              </button>
+            ))}
+          </nav>
+          <div className="mt-4 space-y-1.5 border-t border-dashed border-emerald-900/10 pt-3 dark:border-white/10">
+            <a
+              href="/poster"
+              className="flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-semibold text-amber-700 transition hover:bg-gold-400/20 dark:text-gold-300"
+            >
+              <QrIcon className="h-5 w-5" />
+              QR পোস্টার প্রিন্ট
+            </a>
+            <Link
+              href="/patient"
+              className="flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-semibold text-emerald-800 transition hover:bg-emerald-600/10 dark:text-emerald-100"
+            >
+              <ListIcon className="h-5 w-5" />
+              রোগীদের লাইভ পেজ
+            </Link>
+          </div>
+        </div>
+      </aside>
+
+      {/* ── Main column ─────────────────────────────── */}
+      <div className="min-w-0 flex-1 pb-28 lg:pb-14">
+        {/* Slim top bar — chamber, viewer, logout */}
+        <div className="mt-3 flex items-center gap-2.5">
+          <IconBadge tone="emerald" size="sm">
+            <StethoscopeIcon className="h-5 w-5" />
+          </IconBadge>
+          <div className="min-w-0 flex-1 leading-tight">
+            <p className="font-display truncate text-lg font-extrabold">
+              {data.settings.chamberName}
+            </p>
+            <p className="flex items-center gap-1.5 truncate text-xs font-medium text-emerald-900/60 dark:text-emerald-100/60">
+              <LiveDot />
+              <span>
+                লাইভ • {dhakaTodayPretty()}
+                {viewer &&
+                  ` • ${viewer.name} (${ROLE_LABELS[viewer.role] ?? viewer.role})`}
+              </span>
+            </p>
+          </div>
+          {viewer?.role === "SUPER_ADMIN" && (
+            <Link
+              href="/admin"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-gold-400/20 px-3 py-1.5 text-xs font-bold text-amber-700 ring-1 ring-gold-500/40 transition hover:bg-gold-400/40 dark:text-gold-200"
+            >
+              <ShieldIcon className="h-4 w-4" />
+              Admin Panel
+            </Link>
+          )}
           {data.authEnabled && (
             <button
               onClick={() => void logout()}
-              className="absolute right-0 top-0 z-10 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold text-white ring-1 ring-white/25 backdrop-blur transition hover:bg-coral-500/80"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-coral-500/10 px-3 py-1.5 text-xs font-bold text-coral-600 ring-1 ring-coral-500/30 transition hover:bg-coral-500 hover:text-white dark:text-coral-300"
             >
               <LogoutIcon className="h-4 w-4" />
               লগআউট
             </button>
           )}
-          <div className="flex items-center gap-3">
-            <IconBadge tone="white" size="md" float>
-              <StethoscopeIcon className="h-6 w-6" />
-            </IconBadge>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 text-sm font-medium text-emerald-100">
-                <LiveDot />
-                <span>লাইভ কিউ • {dhakaTodayPretty()}</span>
-              </div>
-              <h1 className="font-display mt-0.5 truncate text-3xl font-extrabold leading-tight drop-shadow-sm sm:text-4xl">
-                {data.settings.chamberName}
-              </h1>
-              <p className="bn-text truncate text-emerald-100">
-                {doctor.name}
-                {doctor.specialty && <> • {doctor.specialty}</>}
-              </p>
-              {viewer && (
-                <p className="bn-text mt-0.5 truncate text-xs font-semibold text-gold-200">
-                  {viewer.name} • {ROLE_LABELS[viewer.role] ?? viewer.role}
-                </p>
-              )}
-              {viewer?.role === "SUPER_ADMIN" && (
-                <Link
-                  href="/admin"
-                  className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-gold-400/20 px-3 py-1.5 text-xs font-bold text-gold-200 ring-1 ring-gold-300/40 backdrop-blur transition hover:bg-gold-400/35"
-                >
-                  <ShieldIcon className="h-4 w-4" />
-                  Admin Panel — সব Chamber manage করুন
-                </Link>
-              )}
-            </div>
-          </div>
-          <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <StatTile
-              icon={<UsersIcon className="h-6 w-6" />}
-              label="মোট রোগী"
-              value={doctor.counts.total}
-              delay={0.05}
-            />
-            <StatTile
-              icon={<HourglassIcon className="h-6 w-6" />}
-              label="অপেক্ষায়"
-              value={doctor.counts.waiting}
-              delay={0.12}
-            />
-            <StatTile
-              icon={<CheckIcon className="h-6 w-6" />}
-              label="দেখানো শেষ"
-              value={doctor.counts.done}
-              delay={0.19}
-            />
-            <StatTile
-              icon={<XIcon className="h-6 w-6" />}
-              label="আসেননি"
-              value={doctor.counts.noShow}
-              delay={0.26}
-            />
-          </div>
         </div>
-      </motion.header>
 
-      {/* ── Doctor tabs — each doctor has their own queue ── */}
-      <div
-        className="mt-4 flex flex-wrap gap-2"
-        role="tablist"
-        aria-label="ডাক্তার বেছে নিন"
-      >
-        {visibleDoctors.map((d) => (
-          <button
-            key={d.id}
-            role="tab"
-            aria-selected={d.id === doctor.id}
-            onClick={() => setSelectedDoctorId(d.id)}
-            className={`font-display inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-bold ring-1 transition ${
-              d.id === doctor.id
-                ? "bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-glow ring-white/30"
-                : "bg-white/70 text-emerald-800 ring-emerald-900/10 backdrop-blur hover:bg-white dark:bg-white/10 dark:text-emerald-100 dark:ring-white/15"
-            }`}
+        {actionError && (
+          <Banner
+            icon={<AlertIcon className="h-5 w-5 shrink-0" />}
+            text={actionError}
+            danger
+          />
+        )}
+
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={activeView}
+            initial={{ opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.18 }}
           >
-            <StethoscopeIcon className="h-4 w-4" />
-            {d.name}
-            <span
-              className={`font-num rounded-full px-2 py-0.5 text-xs font-extrabold ${
-                d.id === doctor.id
-                  ? "bg-white/20 text-white"
-                  : "bg-emerald-600/10 text-emerald-700 dark:text-emerald-200"
-              }`}
-            >
-              {bn(d.counts.waiting)} অপেক্ষায়
-            </span>
-          </button>
-        ))}
-      </div>
-
-      {data.isPaused && (
-        <Banner
-          icon={<PauseIcon className="h-5 w-5 shrink-0" />}
-          text="চেম্বার এখন বিরতিতে আছে — রোগীরা এই বার্তা দেখছেন।"
-        />
-      )}
-      {data.ended && (
-        <Banner
-          icon={<FlagIcon className="h-5 w-5 shrink-0" />}
-          text="আজকের চেম্বার শেষ — নতুন দিনে কিউ নিজে থেকে শুরু হবে।"
-        />
-      )}
-      {actionError && (
-        <Banner
-          icon={<AlertIcon className="h-5 w-5 shrink-0" />}
-          text={actionError}
-          danger
-        />
-      )}
-
-      <div className="mt-4">
-        <NoticeBanner notice={data.notice} />
-      </div>
-
-      <div className="mt-4 grid gap-4 md:grid-cols-5">
-        {/* ── Left: queue control ─────────────────────── */}
-        <div className="space-y-4 md:col-span-3">
-          <section className={cardCls}>
-            {doctor.nowServing ? (
-              <div className="flex items-center gap-3">
-                <motion.span
-                  key={doctor.nowServing.id}
-                  initial={{ scale: 0.6, rotate: -6 }}
-                  animate={{ scale: 1, rotate: 0 }}
-                  transition={{ type: "spring", stiffness: 260, damping: 15 }}
-                  className="font-num shadow-glow-coral flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-coral-400 to-coral-600 text-2xl font-extrabold text-white ring-1 ring-white/40"
+            {activeView === "queue" && (
+              <>
+                {/* ── Stats header ─────────────────────── */}
+                <motion.header
+                  initial={{ opacity: 0, y: 22 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ type: "spring", stiffness: 110, damping: 17 }}
+                  className="shadow-panel relative mt-3 overflow-hidden rounded-[2.2rem] bg-gradient-to-br from-emerald-500 via-emerald-700 to-teal-950 px-5 pb-6 pt-5 text-white ring-1 ring-white/25"
                 >
-                  {bn(doctor.nowServing.serial)}
-                </motion.span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-lg font-bold">
-                    {doctor.nowServing.name}
-                  </p>
-                  <p className="bn-text text-sm text-emerald-900/60 dark:text-emerald-100/60">
-                    ভিতরে আছেন • ডাকা হয়েছে {formatTime(doctor.nowServing.calledAt)}
-                    {doctor.nowServing.reason && (
-                      <> • {doctor.nowServing.reason}</>
-                    )}
-                    {doctor.nowServing.age !== null && (
-                      <> • বয়স {bn(doctor.nowServing.age)}</>
-                    )}
-                  </p>
-                </div>
-                <StatusPill status="IN_ROOM" />
-              </div>
-            ) : (
-              <EmptyState
-                icon={<StethoscopeIcon className="h-8 w-8" />}
-                title="এখন কেউ ভিতরে নেই — পরের জনকে ডাকুন।"
-              />
-            )}
+                  <div className="dot-grid pointer-events-none absolute inset-0 opacity-60" aria-hidden />
+                  <div className="animate-drift pointer-events-none absolute -right-10 -top-16 h-48 w-48 rounded-full bg-gold-400/30 blur-2xl" aria-hidden />
+                  <div className="animate-drift pointer-events-none absolute -bottom-20 left-6 h-44 w-44 rounded-full bg-coral-500/25 blur-2xl [animation-delay:1.5s]" aria-hidden />
+                  <div
+                    className="pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-gold-300/80 to-transparent"
+                    aria-hidden
+                  />
+                  <div className="relative">
+                    <p className="bn-text truncate text-emerald-100">
+                      {doctor.name}
+                      {doctor.specialty && <> • {doctor.specialty}</>}
+                    </p>
+                    <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      <StatTile
+                        icon={<UsersIcon className="h-6 w-6" />}
+                        label="মোট রোগী"
+                        value={doctor.counts.total}
+                        delay={0.05}
+                      />
+                      <StatTile
+                        icon={<HourglassIcon className="h-6 w-6" />}
+                        label="অপেক্ষায়"
+                        value={doctor.counts.waiting}
+                        delay={0.12}
+                      />
+                      <StatTile
+                        icon={<CheckIcon className="h-6 w-6" />}
+                        label="দেখানো শেষ"
+                        value={doctor.counts.done}
+                        delay={0.19}
+                      />
+                      <StatTile
+                        icon={<XIcon className="h-6 w-6" />}
+                        label="আসেননি"
+                        value={doctor.counts.noShow}
+                        delay={0.26}
+                      />
+                    </div>
+                  </div>
+                </motion.header>
 
-            {canWorkQueue && (
-              <>
-            <motion.button
-              whileTap={{ scale: 0.97 }}
-              whileHover={{ scale: 1.01 }}
-              disabled={
-                busy !== "" ||
-                data.isPaused ||
-                data.ended ||
-                (!doctor.nowServing && doctor.waiting.length === 0)
-              }
-              onClick={() =>
-                void run("call", () =>
-                  sendJson("/api/call-next", "POST", { doctorId: doctor.id }),
-                )
-              }
-              className="font-display shadow-glow mt-4 inline-flex w-full items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-emerald-500 via-emerald-600 to-teal-600 py-4 text-xl font-extrabold text-white ring-1 ring-white/30 transition enabled:hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <MegaphoneIcon className="h-7 w-7" />
-              {busy === "call" ? "ডাকা হচ্ছে…" : "পরের জনকে ডাকুন"}
-            </motion.button>
-
-            {doctor.nowServing && (
-              <div className="mt-3 flex gap-2">
-                <ActionButton
-                  label="হয়ে গেছে"
-                  icon={<CheckIcon className="h-5 w-5" />}
-                  tone="emerald"
-                  busy={busy === `done-${doctor.nowServing.id}`}
-                  onClick={() =>
-                    void run(`done-${doctor.nowServing!.id}`, () =>
-                      sendJson(`/api/patients/${doctor.nowServing!.id}`, "POST", {
-                        action: "done",
-                      }),
-                    )
-                  }
-                />
-                <ActionButton
-                  label="আসেননি"
-                  icon={<XIcon className="h-5 w-5" />}
-                  tone="coral"
-                  busy={busy === `noshow-${doctor.nowServing.id}`}
-                  onClick={() =>
-                    void run(`noshow-${doctor.nowServing!.id}`, () =>
-                      sendJson(`/api/patients/${doctor.nowServing!.id}`, "POST", {
-                        action: "no-show",
-                      }),
-                    )
-                  }
-                />
-                <ActionButton
-                  label="পেছনে দিন"
-                  icon={<RequeueIcon className="h-5 w-5" />}
-                  tone="gold"
-                  busy={busy === `requeue-${doctor.nowServing.id}`}
-                  onClick={() =>
-                    void run(`requeue-${doctor.nowServing!.id}`, () =>
-                      sendJson(`/api/patients/${doctor.nowServing!.id}`, "POST", {
-                        action: "requeue",
-                      }),
-                    )
-                  }
-                />
-              </div>
-            )}
-              </>
-            )}
-          </section>
-
-          <section className={cardCls}>
-            <div className="flex items-center gap-3">
-              <IconBadge tone="gold" size="sm">
-                <ListIcon className="h-5 w-5" />
-              </IconBadge>
-              <h2 className="font-display text-lg font-bold">
-                অপেক্ষার তালিকা{" "}
-                <span className="font-num text-emerald-600 dark:text-emerald-400">
-                  ({bn(doctor.waiting.length)})
-                </span>
-              </h2>
-            </div>
-            {doctor.waiting.length === 0 ? (
-              <EmptyState
-                icon={<HourglassIcon className="h-8 w-8" />}
-                title="এখন কেউ অপেক্ষায় নেই।"
-                subtitle="নতুন রোগী যোগ করলেই এখানে সিরিয়াল দেখা যাবে।"
-              />
-            ) : (
-              <ul className="mt-3.5 space-y-2">
-                <AnimatePresence initial={false}>
-                  {doctor.waiting.map((p) => (
-                    <WaitingRow key={p.id} patient={p} showDetails>
-                      {canWorkQueue ? (
-                      <span className="flex shrink-0 gap-1">
-                        <MiniButton
-                          title="দেখানো শেষ"
-                          icon={<CheckIcon className="h-5 w-5" />}
-                          onClick={() =>
-                            void run(`done-${p.id}`, () =>
-                              sendJson(`/api/patients/${p.id}`, "POST", {
-                                action: "done",
-                              }),
-                            )
-                          }
-                        />
-                        <MiniButton
-                          title="আসেননি"
-                          icon={<XIcon className="h-5 w-5" />}
-                          onClick={() =>
-                            void run(`noshow-${p.id}`, () =>
-                              sendJson(`/api/patients/${p.id}`, "POST", {
-                                action: "no-show",
-                              }),
-                            )
-                          }
-                        />
-                        <MiniButton
-                          title="পেছনে দিন"
-                          icon={<RequeueIcon className="h-5 w-5" />}
-                          onClick={() =>
-                            void run(`requeue-${p.id}`, () =>
-                              sendJson(`/api/patients/${p.id}`, "POST", {
-                                action: "requeue",
-                              }),
-                            )
-                          }
-                        />
-                      </span>
-                      ) : null}
-                    </WaitingRow>
-                  ))}
-                </AnimatePresence>
-              </ul>
-            )}
-
-            {doctor.finished.length > 0 && (
-              <>
-                <h3 className="font-display mt-5 flex items-center gap-2 text-base font-bold">
-                  <CheckIcon className="h-5 w-5" />
-                  শেষ হয়েছে
-                </h3>
-                <ul className="mt-2 space-y-1.5">
-                  {doctor.finished.map((p) => (
-                    <li
-                      key={p.id}
-                      className="flex items-center gap-2 text-sm opacity-80"
+                {/* ── Doctor tabs ──────────────────────── */}
+                <div
+                  className="mt-4 flex flex-wrap gap-2"
+                  role="tablist"
+                  aria-label="ডাক্তার বেছে নিন"
+                >
+                  {visibleDoctors.map((d) => (
+                    <button
+                      key={d.id}
+                      role="tab"
+                      aria-selected={d.id === doctor.id}
+                      onClick={() => pickDoctor(d.id)}
+                      className={`font-display inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-bold ring-1 transition ${
+                        d.id === doctor.id
+                          ? "bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-glow ring-white/30"
+                          : "bg-white/70 text-emerald-800 ring-emerald-900/10 backdrop-blur hover:bg-white dark:bg-white/10 dark:text-emerald-100 dark:ring-white/15"
+                      }`}
                     >
-                      <span className="font-num font-bold">
-                        {bn(p.serial)}.
+                      <StethoscopeIcon className="h-4 w-4" />
+                      {d.name}
+                      <span
+                        className={`font-num rounded-full px-2 py-0.5 text-xs font-extrabold ${
+                          d.id === doctor.id
+                            ? "bg-white/20 text-white"
+                            : "bg-emerald-600/10 text-emerald-700 dark:text-emerald-200"
+                        }`}
+                      >
+                        {bn(d.counts.waiting)} অপেক্ষায়
                       </span>
-                      <span className="flex-1 truncate">{p.name}</span>
-                      <StatusPill status={p.status} />
-                    </li>
+                    </button>
                   ))}
-                </ul>
+                </div>
+
+                {data.isPaused && (
+                  <Banner
+                    icon={<PauseIcon className="h-5 w-5 shrink-0" />}
+                    text="চেম্বার এখন বিরতিতে আছে — রোগীরা এই বার্তা দেখছেন।"
+                  />
+                )}
+                {data.ended && (
+                  <Banner
+                    icon={<FlagIcon className="h-5 w-5 shrink-0" />}
+                    text="আজকের চেম্বার শেষ — নতুন দিনে কিউ নিজে থেকে শুরু হবে।"
+                  />
+                )}
+
+                <div className="mt-4">
+                  <NoticeBanner notice={doctor.notice ?? data.notice} />
+                </div>
+
+                {/* ── Now serving + call next ──────────── */}
+                <section className={`${cardCls} mt-4`}>
+                  {doctor.nowServing ? (
+                    <div className="flex items-center gap-3">
+                      <motion.span
+                        key={doctor.nowServing.id}
+                        initial={{ scale: 0.6, rotate: -6 }}
+                        animate={{ scale: 1, rotate: 0 }}
+                        transition={{ type: "spring", stiffness: 260, damping: 15 }}
+                        className="font-num shadow-glow-coral flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-coral-400 to-coral-600 text-2xl font-extrabold text-white ring-1 ring-white/40"
+                      >
+                        {bn(doctor.nowServing.serial)}
+                      </motion.span>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-lg font-bold">
+                          {doctor.nowServing.name}
+                        </p>
+                        <p className="bn-text text-sm text-emerald-900/60 dark:text-emerald-100/60">
+                          ভিতরে আছেন • ডাকা হয়েছে {formatTime(doctor.nowServing.calledAt)}
+                          {doctor.nowServing.reason && (
+                            <> • {doctor.nowServing.reason}</>
+                          )}
+                          {doctor.nowServing.age !== null && (
+                            <> • বয়স {bn(doctor.nowServing.age)}</>
+                          )}
+                        </p>
+                      </div>
+                      <StatusPill status="IN_ROOM" />
+                    </div>
+                  ) : (
+                    <EmptyState
+                      icon={<StethoscopeIcon className="h-8 w-8" />}
+                      title="এখন কেউ ভিতরে নেই — পরের জনকে ডাকুন।"
+                    />
+                  )}
+
+                  {canWorkQueue && (
+                    <>
+                      <motion.button
+                        whileTap={{ scale: 0.97 }}
+                        whileHover={{ scale: 1.01 }}
+                        disabled={
+                          busy !== "" ||
+                          data.isPaused ||
+                          data.ended ||
+                          (!doctor.nowServing && doctor.waiting.length === 0)
+                        }
+                        onClick={() =>
+                          void run("call", () =>
+                            sendJson("/api/call-next", "POST", { doctorId: doctor.id }),
+                          )
+                        }
+                        className="font-display shadow-glow mt-4 inline-flex w-full items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-emerald-500 via-emerald-600 to-teal-600 py-4 text-xl font-extrabold text-white ring-1 ring-white/30 transition enabled:hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <MegaphoneIcon className="h-7 w-7" />
+                        {busy === "call" ? "ডাকা হচ্ছে…" : "পরের জনকে ডাকুন"}
+                      </motion.button>
+
+                      {doctor.nowServing && (
+                        <div className="mt-3 flex gap-2">
+                          <ActionButton
+                            label="হয়ে গেছে"
+                            icon={<CheckIcon className="h-5 w-5" />}
+                            tone="emerald"
+                            busy={busy === `done-${doctor.nowServing.id}`}
+                            onClick={() =>
+                              void run(`done-${doctor.nowServing!.id}`, () =>
+                                sendJson(`/api/patients/${doctor.nowServing!.id}`, "POST", {
+                                  action: "done",
+                                }),
+                              )
+                            }
+                          />
+                          <ActionButton
+                            label="আসেননি"
+                            icon={<XIcon className="h-5 w-5" />}
+                            tone="coral"
+                            busy={busy === `noshow-${doctor.nowServing.id}`}
+                            onClick={() =>
+                              void run(`noshow-${doctor.nowServing!.id}`, () =>
+                                sendJson(`/api/patients/${doctor.nowServing!.id}`, "POST", {
+                                  action: "no-show",
+                                }),
+                              )
+                            }
+                          />
+                          <ActionButton
+                            label="পেছনে দিন"
+                            icon={<RequeueIcon className="h-5 w-5" />}
+                            tone="gold"
+                            busy={busy === `requeue-${doctor.nowServing.id}`}
+                            onClick={() =>
+                              void run(`requeue-${doctor.nowServing!.id}`, () =>
+                                sendJson(`/api/patients/${doctor.nowServing!.id}`, "POST", {
+                                  action: "requeue",
+                                }),
+                              )
+                            }
+                          />
+                        </div>
+                      )}
+                    </>
+                  )}
+                </section>
+
+                {/* ── Waiting list ─────────────────────── */}
+                <section className={`${cardCls} mt-4`}>
+                  <div className="flex items-center gap-3">
+                    <IconBadge tone="gold" size="sm">
+                      <ListIcon className="h-5 w-5" />
+                    </IconBadge>
+                    <h2 className="font-display text-lg font-bold">
+                      অপেক্ষার তালিকা{" "}
+                      <span className="font-num text-emerald-600 dark:text-emerald-400">
+                        ({bn(doctor.waiting.length)})
+                      </span>
+                    </h2>
+                  </div>
+                  {doctor.waiting.length === 0 ? (
+                    <EmptyState
+                      icon={<HourglassIcon className="h-8 w-8" />}
+                      title="এখন কেউ অপেক্ষায় নেই।"
+                      subtitle="নতুন রোগী যোগ করলেই এখানে সিরিয়াল দেখা যাবে।"
+                    />
+                  ) : (
+                    <ul className="mt-3.5 space-y-2">
+                      <AnimatePresence initial={false}>
+                        {doctor.waiting.map((p) => (
+                          <WaitingRow key={p.id} patient={p} showDetails>
+                            {canWorkQueue ? (
+                              <span className="flex shrink-0 gap-1">
+                                <MiniButton
+                                  title="দেখানো শেষ"
+                                  icon={<CheckIcon className="h-5 w-5" />}
+                                  onClick={() =>
+                                    void run(`done-${p.id}`, () =>
+                                      sendJson(`/api/patients/${p.id}`, "POST", {
+                                        action: "done",
+                                      }),
+                                    )
+                                  }
+                                />
+                                <MiniButton
+                                  title="আসেননি"
+                                  icon={<XIcon className="h-5 w-5" />}
+                                  onClick={() =>
+                                    void run(`noshow-${p.id}`, () =>
+                                      sendJson(`/api/patients/${p.id}`, "POST", {
+                                        action: "no-show",
+                                      }),
+                                    )
+                                  }
+                                />
+                                <MiniButton
+                                  title="পেছনে দিন"
+                                  icon={<RequeueIcon className="h-5 w-5" />}
+                                  onClick={() =>
+                                    void run(`requeue-${p.id}`, () =>
+                                      sendJson(`/api/patients/${p.id}`, "POST", {
+                                        action: "requeue",
+                                      }),
+                                    )
+                                  }
+                                />
+                              </span>
+                            ) : null}
+                          </WaitingRow>
+                        ))}
+                      </AnimatePresence>
+                    </ul>
+                  )}
+
+                  {doctor.finished.length > 0 && (
+                    <>
+                      <h3 className="font-display mt-5 flex items-center gap-2 text-base font-bold">
+                        <CheckIcon className="h-5 w-5" />
+                        শেষ হয়েছে
+                      </h3>
+                      <ul className="mt-2 space-y-1.5">
+                        {doctor.finished.map((p) => (
+                          <li
+                            key={p.id}
+                            className="flex items-center gap-2 text-sm opacity-80"
+                          >
+                            <span className="font-num font-bold">
+                              {bn(p.serial)}.
+                            </span>
+                            <span className="flex-1 truncate">{p.name}</span>
+                            <StatusPill status={p.status} />
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                </section>
               </>
             )}
-          </section>
-        </div>
 
-        {/* ── Right: forms & controls ─────────────────── */}
-        <div className="space-y-4 md:col-span-2">
-          {canWorkQueue && (
-          <section className={cardCls}>
-            <div className="flex items-center gap-3">
-              <IconBadge tone="emerald" size="sm">
-                <UserPlusIcon className="h-5 w-5" />
-              </IconBadge>
-              <h2 className="font-display text-lg font-bold">
-                নতুন রোগী{" "}
-                <span className="bn-text text-sm font-semibold text-emerald-700 dark:text-emerald-300">
-                  — {doctor.name}
-                </span>
-              </h2>
-            </div>
-            <form
-              className="mt-3.5 space-y-2.5"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const before = doctor.counts.total;
-                void run("add", async () => {
-                  const next = await sendJson("/api/patients", "POST", {
-                    doctorId: doctor.id,
-                    name: patientName,
-                    phone: patientPhone,
-                    reason: patientReason,
-                    age:
-                      patientAge.trim() === ""
-                        ? undefined
-                        : Number(normalizeDigits(patientAge)),
-                  });
-                  const nd =
-                    next.doctors.find((d) => d.id === doctor.id) ??
-                    next.doctors[0];
-                  const added = nd.waiting[nd.waiting.length - 1];
-                  const inRoomSerial = nd.nowServing?.serial;
-                  setLastAdded(
-                    nd.counts.total > before
-                      ? Math.max(
-                          ...nd.waiting.map((w) => w.serial),
-                          inRoomSerial ?? 0,
-                          added?.serial ?? 0,
-                        )
-                      : null,
-                  );
-                  setPatientName("");
-                  setPatientPhone("");
-                  setPatientReason("");
-                  setPatientAge("");
-                  return next;
-                });
-              }}
-            >
-              <div className="relative">
-                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2">
-                  <UserPlusIcon className="h-5 w-5 opacity-70" />
-                </span>
-                <input
-                  className={`${inputCls} pl-10`}
-                  placeholder="রোগীর নাম *"
-                  value={patientName}
-                  onChange={(e) => setPatientName(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="relative">
-                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2">
-                  <PhoneIcon className="h-5 w-5 opacity-70" />
-                </span>
-                <input
-                  className={`${inputCls} pl-10`}
-                  placeholder="ফোন নম্বর (না দিলেও চলবে)"
-                  value={patientPhone}
-                  onChange={(e) => setPatientPhone(e.target.value)}
-                  inputMode="tel"
-                />
-              </div>
-              <div className="flex gap-2.5">
-                <input
-                  className={`${inputCls} font-num w-24 shrink-0 text-center`}
-                  placeholder="বয়স"
-                  value={patientAge}
-                  onChange={(e) => setPatientAge(e.target.value)}
-                  inputMode="numeric"
-                  aria-label="রোগীর বয়স (না দিলেও চলবে)"
-                />
-                <div className="relative min-w-0 flex-1">
-                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2">
-                    <HeartPulseIcon className="h-5 w-5 opacity-70" />
-                  </span>
-                  <input
-                    className={`${inputCls} pl-10`}
-                    placeholder="সমস্যা / আসার কারণ"
-                    value={patientReason}
-                    onChange={(e) => setPatientReason(e.target.value)}
-                    aria-label="সমস্যা বা আসার কারণ (না দিলেও চলবে)"
-                  />
+            {activeView === "add" && canWorkQueue && (
+              <section className={`${cardCls} mt-4`}>
+                <div className="flex items-center gap-3">
+                  <IconBadge tone="emerald" size="sm">
+                    <UserPlusIcon className="h-5 w-5" />
+                  </IconBadge>
+                  <h2 className="font-display text-lg font-bold">নতুন রোগী যোগ করুন</h2>
                 </div>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {REASON_CHIPS.map((chip) => (
-                  <button
-                    key={chip}
-                    type="button"
-                    onClick={() =>
-                      setPatientReason(patientReason === chip ? "" : chip)
-                    }
-                    className={`rounded-full px-3 py-1 text-xs font-bold ring-1 transition active:scale-95 ${
-                      patientReason === chip
-                        ? "shadow-glow-coral bg-gradient-to-r from-coral-400 to-coral-600 text-white ring-white/40"
-                        : "bg-coral-500/10 text-coral-700 ring-coral-500/20 hover:bg-coral-500/20 dark:bg-coral-400/10 dark:text-coral-300 dark:ring-coral-300/20"
-                    }`}
-                  >
-                    {chip}
-                  </button>
-                ))}
-              </div>
-              <motion.button
-                whileTap={{ scale: 0.97 }}
-                whileHover={{ scale: 1.01 }}
-                type="submit"
-                disabled={busy !== "" || data.isPaused || data.ended}
-                className="shadow-glow-gold font-display inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-gold-400 to-gold-500 py-3 text-base font-bold text-amber-950 ring-1 ring-white/40 transition enabled:hover:brightness-105 disabled:opacity-40"
-              >
-                <UserPlusIcon className="h-5 w-5" />
-                {busy === "add" ? "যোগ করা হচ্ছে…" : "সিরিয়াল দিন"}
-              </motion.button>
-              {lastAdded !== null && (
-                <motion.p
-                  initial={{ opacity: 0, scale: 0.9 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  className="bn-text flex items-center justify-center gap-1.5 text-center font-semibold text-emerald-700 dark:text-emerald-300"
-                >
-                  <CheckIcon className="h-5 w-5 shrink-0" />
-                  সিরিয়াল নম্বর:{" "}
-                  <span className="font-num text-xl">{bn(lastAdded)}</span>
-                </motion.p>
-              )}
-            </form>
-          </section>
-          )}
-
-          {canWorkQueue && (
-          <section className={cardCls}>
-            <div className="flex items-center gap-3">
-              <IconBadge tone="gold" size="sm">
-                <BellIcon className="h-5 w-5" />
-              </IconBadge>
-              <h2 className="font-display text-lg font-bold">দেরির ঘোষণা</h2>
-            </div>
-            <div className="mt-3.5 flex flex-wrap gap-1.5">
-              {DELAY_CHIPS.map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setDelay(m)}
-                  className={`font-num rounded-full px-3.5 py-1.5 text-sm font-bold ring-1 transition active:scale-95 ${
-                    delay === m
-                      ? "shadow-glow-gold bg-gradient-to-r from-gold-400 to-gold-500 text-amber-950 ring-white/40"
-                      : "bg-emerald-600/10 text-emerald-800 ring-emerald-600/15 hover:bg-emerald-600/20 dark:bg-white/10 dark:text-emerald-100 dark:ring-white/15"
-                  }`}
-                >
-                  {bn(m)} মিনিট
-                </button>
-              ))}
-              <input
-                type="number"
-                min={5}
-                max={180}
-                value={delay}
-                onChange={(e) => setDelay(Number(e.target.value))}
-                className="font-num w-20 rounded-full border border-emerald-900/10 px-3 py-1.5 text-center text-sm font-bold shadow-inner outline-none focus:border-gold-500 focus:ring-4 focus:ring-gold-500/20 dark:border-white/15 dark:bg-white/10"
-                aria-label="কাস্টম দেরি (মিনিট)"
-              />
-            </div>
-            <input
-              className={`${inputCls} mt-2.5`}
-              placeholder="বার্তা — যেমন: রাস্তায় জ্যাম, একটু দেরি হবে"
-              value={noticeMessage}
-              onChange={(e) => setNoticeMessage(e.target.value)}
-            />
-            <div className="mt-2.5 flex gap-2">
-              <motion.button
-                whileTap={{ scale: 0.97 }}
-                whileHover={{ scale: 1.01 }}
-                disabled={busy !== ""}
-                onClick={() =>
-                  void run("notice", () =>
-                    sendJson("/api/notice", "POST", {
-                      delayMinutes: delay,
-                      message: noticeMessage,
-                    }),
-                  )
-                }
-                className="shadow-glow-gold font-display inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-gold-400 to-gold-500 py-2.5 font-bold text-amber-950 ring-1 ring-white/40 disabled:opacity-40"
-              >
-                <BellIcon className="h-5 w-5" />
-                {busy === "notice" ? "পাঠানো হচ্ছে…" : "ঘোষণা দিন"}
-              </motion.button>
-              {data.notice && (
-                <button
-                  disabled={busy !== ""}
-                  onClick={() =>
-                    void run("notice-clear", () =>
-                      sendJson("/api/notice", "DELETE"),
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-2xl border border-coral-500/50 px-3.5 font-semibold text-coral-600 transition hover:bg-coral-500 hover:text-white disabled:opacity-40 dark:text-coral-400"
-                >
-                  <XIcon className="h-4 w-4" />
-                  মুছুন
-                </button>
-              )}
-            </div>
-          </section>
-          )}
-
-          {canManage && (
-          <section className={cardCls}>
-            <div className="flex items-center gap-3">
-              <IconBadge tone="emerald" size="sm">
-                <SlidersIcon className="h-5 w-5" />
-              </IconBadge>
-              <h2 className="font-display text-lg font-bold">চেম্বারের তথ্য</h2>
-            </div>
-            <form
-              className="mt-3.5 space-y-3"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void saveSettings();
-              }}
-            >
-              <div>
-                <label className={labelCls}>
-                  <PinIcon />
-                  চেম্বারের নাম
-                </label>
-                <input
-                  className={inputCls}
-                  value={chamberName}
-                  onChange={(e) => setChamberName(e.target.value)}
-                  required
-                />
-              </div>
-              <div>
-                <label className={labelCls}>
-                  <PinIcon />
-                  চেম্বারের ঠিকানা
-                </label>
-                <input
-                  className={inputCls}
-                  placeholder="যেমন: হাউস ১২, রোড ৫, ধানমন্ডি, ঢাকা"
-                  value={chamberAddress}
-                  onChange={(e) => setChamberAddress(e.target.value)}
-                />
-              </div>
-
-              <motion.button
-                whileTap={{ scale: 0.97 }}
-                whileHover={{ scale: 1.01 }}
-                type="submit"
-                disabled={busy !== ""}
-                className="shadow-glow font-display inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 py-2.5 font-bold text-white ring-1 ring-white/30 transition hover:brightness-110 disabled:opacity-40"
-              >
-                <SaveIcon className="h-5 w-5" />
-                {busy === "settings" ? "সেভ হচ্ছে…" : "সেভ করুন"}
-              </motion.button>
-            </form>
-          </section>
-          )}
-
-          {canManage && (
-          <section className={cardCls}>
-            <div className="flex items-center gap-3">
-              <IconBadge tone="emerald" size="sm">
-                <StethoscopeIcon className="h-5 w-5" />
-              </IconBadge>
-              <h2 className="font-display text-lg font-bold">ডাক্তারগণ</h2>
-            </div>
-            <p className="bn-text mt-2 text-sm text-emerald-900/60 dark:text-emerald-100/60">
-              প্রতিটা ডাক্তারের নিজের আলাদা সিরিয়াল চলবে। প্রোফাইল বদলাতে
-              নিচের ফর্মে সেভ করুন।
-            </p>
-            <div className="mt-3.5 space-y-4">
-              {data.doctors.map((d) => (
-                <DoctorEditForm
-                  key={d.id}
-                  doctor={d}
-                  canDelete={data.doctors.length > 1}
-                  onResult={async (next) => {
-                    await mutate(next, { revalidate: false });
+                <form
+                  className="mt-4 space-y-3"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const target = formDoctor;
+                    const before = target.counts.total;
+                    void run("add", async () => {
+                      const next = await sendJson("/api/patients", "POST", {
+                        doctorId: target.id,
+                        name: patientName,
+                        phone: patientPhone,
+                        reason: patientReason,
+                        age:
+                          patientAge.trim() === ""
+                            ? undefined
+                            : Number(normalizeDigits(patientAge)),
+                      });
+                      const nd =
+                        next.doctors.find((d) => d.id === target.id) ??
+                        next.doctors[0];
+                      const added = nd.waiting[nd.waiting.length - 1];
+                      const inRoomSerial = nd.nowServing?.serial;
+                      setLastAdded(
+                        nd.counts.total > before
+                          ? Math.max(
+                              ...nd.waiting.map((w) => w.serial),
+                              inRoomSerial ?? 0,
+                              added?.serial ?? 0,
+                            )
+                          : null,
+                      );
+                      // Saved — every box resets for the next patient.
+                      setPatientName("");
+                      setPatientPhone("");
+                      setPatientReason("");
+                      setPatientAge("");
+                      showToast(`রোগী যোগ হয়েছে — ${target.name}`);
+                      return next;
+                    });
                   }}
-                  onError={setActionError}
-                  notify={showToast}
-                />
-              ))}
-            </div>
+                >
+                  <div>
+                    <label className={labelCls} htmlFor="add-doctor-select">
+                      <StethoscopeIcon />
+                      কোন ডাক্তারের কাছে যাবেন? *
+                    </label>
+                    <div className="relative">
+                      <select
+                        id="add-doctor-select"
+                        className={selectCls}
+                        value={formDoctor.id}
+                        onChange={(e) => {
+                          setFormDoctorId(e.target.value);
+                          setSelectedDoctorId(e.target.value);
+                        }}
+                      >
+                        {visibleDoctors.map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.name}
+                            {d.specialty ? ` — ${d.specialty}` : ""}
+                          </option>
+                        ))}
+                      </select>
+                      <SelectChevron />
+                    </div>
+                  </div>
+                  <div>
+                    <label className={labelCls} htmlFor="add-patient-name">
+                      <UserPlusIcon />
+                      রোগীর নাম *
+                    </label>
+                    <input
+                      id="add-patient-name"
+                      className={inputCls}
+                      placeholder="যেমন: মোঃ করিম"
+                      value={patientName}
+                      onChange={(e) => setPatientName(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls} htmlFor="add-patient-phone">
+                      <PhoneIcon />
+                      ফোন নম্বর *
+                    </label>
+                    <input
+                      id="add-patient-phone"
+                      className={inputCls}
+                      placeholder="যেমন: 01XXXXXXXXX"
+                      value={patientPhone}
+                      onChange={(e) => setPatientPhone(e.target.value)}
+                      inputMode="tel"
+                      required
+                    />
+                    <p className="bn-text mt-1 text-xs text-emerald-900/55 dark:text-emerald-100/55">
+                      ফোন নম্বর অবশ্যই লাগবে — একই নামের রোগী থাকলে শেষের
+                      সংখ্যা দেখে আলাদা করা যায়।
+                    </p>
+                  </div>
+                  <div>
+                    <label className={labelCls} htmlFor="add-patient-age">
+                      <HourglassIcon />
+                      বয়স (না দিলেও চলবে)
+                    </label>
+                    <input
+                      id="add-patient-age"
+                      className={`${inputCls} font-num`}
+                      placeholder="যেমন: ৩৫"
+                      value={patientAge}
+                      onChange={(e) => setPatientAge(e.target.value)}
+                      inputMode="numeric"
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls} htmlFor="add-patient-reason">
+                      <HeartPulseIcon />
+                      সমস্যা / কেন এসেছেন
+                    </label>
+                    <textarea
+                      id="add-patient-reason"
+                      className={`${inputCls} resize-none`}
+                      rows={3}
+                      placeholder="রোগীর সমস্যাটা এখানে লিখুন — যেমন: ৩ দিন ধরে জ্বর আর কাশি"
+                      value={patientReason}
+                      onChange={(e) => setPatientReason(e.target.value)}
+                    />
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {REASON_CHIPS.map((chip) => (
+                        <button
+                          key={chip}
+                          type="button"
+                          onClick={() =>
+                            setPatientReason(patientReason === chip ? "" : chip)
+                          }
+                          className={`rounded-full px-3 py-1 text-xs font-bold ring-1 transition active:scale-95 ${
+                            patientReason === chip
+                              ? "shadow-glow-coral bg-gradient-to-r from-coral-400 to-coral-600 text-white ring-white/40"
+                              : "bg-coral-500/10 text-coral-700 ring-coral-500/20 hover:bg-coral-500/20 dark:bg-coral-400/10 dark:text-coral-300 dark:ring-coral-300/20"
+                          }`}
+                        >
+                          {chip}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <motion.button
+                    whileTap={{ scale: 0.97 }}
+                    whileHover={{ scale: 1.01 }}
+                    type="submit"
+                    disabled={busy !== "" || data.isPaused || data.ended}
+                    className="shadow-glow-gold font-display inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-gold-400 to-gold-500 py-3.5 text-lg font-extrabold text-amber-950 ring-1 ring-white/40 transition enabled:hover:brightness-105 disabled:opacity-40"
+                  >
+                    <UserPlusIcon className="h-6 w-6" />
+                    {busy === "add" ? "যোগ করা হচ্ছে…" : "সিরিয়াল দিন"}
+                  </motion.button>
+                  {lastAdded !== null && (
+                    <motion.div
+                      initial={{ opacity: 0, scale: 0.94 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      className="rounded-2xl bg-emerald-600/10 p-3.5 text-center ring-1 ring-emerald-600/20 dark:bg-emerald-400/10"
+                    >
+                      <p className="bn-text flex items-center justify-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                        <CheckIcon className="h-5 w-5 shrink-0" />
+                        সিরিয়াল নম্বর:{" "}
+                        <span className="font-num text-2xl font-extrabold">
+                          {bn(lastAdded)}
+                        </span>
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setView("queue")}
+                        className="font-display mt-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-4 py-1.5 text-sm font-bold text-white transition hover:bg-emerald-500"
+                      >
+                        <ListIcon className="h-4 w-4" />
+                        সিরিয়াল তালিকা দেখুন
+                      </button>
+                    </motion.div>
+                  )}
+                </form>
+              </section>
+            )}
 
-            <div className="mt-5 border-t border-dashed border-emerald-900/10 pt-4 dark:border-white/10">
-              <p className="bn-text flex items-center gap-1.5 text-sm font-bold text-emerald-800 dark:text-emerald-200">
-                <UserPlusIcon className="h-[1.05rem] w-[1.05rem]" />
-                নতুন ডাক্তার যোগ করুন
-              </p>
-              <form
-                className="mt-3 space-y-3"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void addDoctor();
-                }}
-              >
-                <div>
-                  <label className={labelCls}>
+            {activeView === "notice" && canWorkQueue && (
+              <section className={`${cardCls} mt-4`}>
+                <div className="flex items-center gap-3">
+                  <IconBadge tone="gold" size="sm">
+                    <BellIcon className="h-5 w-5" />
+                  </IconBadge>
+                  <h2 className="font-display text-lg font-bold">দেরির ঘোষণা</h2>
+                </div>
+                <p className="bn-text mt-2 text-sm text-emerald-900/60 dark:text-emerald-100/60">
+                  কোন ডাক্তার দেরি করে আসবেন বেছে নিন — শুধু ওই ডাক্তারের
+                  রোগীরাই ঘোষণাটা দেখবেন। সব ডাক্তারের জন্য হলে "সব ডাক্তার"
+                  রাখুন।
+                </p>
+                <div className="mt-3.5">
+                  <label className={labelCls} htmlFor="notice-doctor-select">
                     <StethoscopeIcon />
-                    ডাক্তারের নাম *
+                    কার জন্য ঘোষণা?
                   </label>
-                  <input
-                    className={inputCls}
-                    placeholder="যেমন: ডা. করিম উদ্দিন"
-                    value={newDocName}
-                    onChange={(e) => setNewDocName(e.target.value)}
-                    required
-                  />
+                  <div className="relative">
+                    <select
+                      id="notice-doctor-select"
+                      className={selectCls}
+                      value={noticeScope}
+                      onChange={(e) => pickScope(e.target.value, data.doctors)}
+                    >
+                      <option value="">সব ডাক্তার (পুরো চেম্বার)</option>
+                      {data.doctors.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.name}
+                          {d.specialty ? ` — ${d.specialty}` : ""}
+                        </option>
+                      ))}
+                    </select>
+                    <SelectChevron />
+                  </div>
                 </div>
-                <div>
-                  <label className={labelCls}>
-                    <GradCapIcon />
-                    ডিগ্রি / যোগ্যতা
-                  </label>
+                <div className="mt-3.5 flex flex-wrap items-center gap-1.5">
+                  {DELAY_CHIPS.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setDelay(m)}
+                      className={`font-num rounded-full px-3.5 py-1.5 text-sm font-bold ring-1 transition active:scale-95 ${
+                        delay === m
+                          ? "shadow-glow-gold bg-gradient-to-r from-gold-400 to-gold-500 text-amber-950 ring-white/40"
+                          : "bg-emerald-600/10 text-emerald-800 ring-emerald-600/15 hover:bg-emerald-600/20 dark:bg-white/10 dark:text-emerald-100 dark:ring-white/15"
+                      }`}
+                    >
+                      {bn(m)} মিনিট
+                    </button>
+                  ))}
                   <input
-                    className={inputCls}
-                    placeholder="যেমন: MBBS, FCPS (মেডিসিন)"
-                    value={newDocDegrees}
-                    onChange={(e) => setNewDocDegrees(e.target.value)}
-                  />
-                </div>
-                <div>
-                  <label className={labelCls}>
-                    <CrossBadgeIcon />
-                    বিশেষজ্ঞতা
-                  </label>
-                  <input
-                    className={inputCls}
-                    placeholder="যেমন: মেডিসিন বিশেষজ্ঞ"
-                    value={newDocSpecialty}
-                    onChange={(e) => setNewDocSpecialty(e.target.value)}
-                  />
-                </div>
-                <div>
-                  <label className={labelCls}>
-                    <AwardIcon />
-                    অভিজ্ঞতা
-                  </label>
-                  <input
-                    className={inputCls}
-                    placeholder="যেমন: ১২ বছরের অভিজ্ঞতা"
-                    value={newDocExperience}
-                    onChange={(e) => setNewDocExperience(e.target.value)}
-                  />
-                </div>
-                <div>
-                  <label className={labelCls}>
-                    <PinIcon />
-                    ডাক্তারের ছবির লিংক (URL)
-                  </label>
-                  <input
-                    className={inputCls}
-                    placeholder="https://… (না দিলে placeholder avatar দেখাবে)"
-                    value={newDocPhotoUrl}
-                    onChange={(e) => setNewDocPhotoUrl(e.target.value)}
-                    inputMode="url"
-                  />
-                </div>
-                <div>
-                  <label className={labelCls}>
-                    <HourglassIcon />
-                    প্রতি রোগী গড়ে কত মিনিট?
-                  </label>
-                  <input
-                    className={`${inputCls} font-num`}
                     type="number"
-                    min={1}
-                    max={120}
-                    value={newDocAvg}
-                    onChange={(e) => setNewDocAvg(e.target.value)}
-                    required
+                    min={5}
+                    max={180}
+                    value={delay}
+                    onChange={(e) => setDelay(Number(e.target.value))}
+                    className="font-num w-20 rounded-full border-2 border-emerald-900/25 bg-white px-3 py-1.5 text-center text-sm font-bold shadow-[inset_0_2px_5px_rgba(4,47,46,0.10)] outline-none focus:border-gold-500 focus:ring-4 focus:ring-gold-500/20 dark:border-white/30 dark:bg-white/15"
+                    aria-label="কাস্টম দেরি (মিনিট)"
                   />
                 </div>
+                <input
+                  className={`${inputCls} mt-3`}
+                  placeholder="বার্তা — যেমন: রাস্তায় জ্যাম, একটু দেরি হবে"
+                  value={noticeMessage}
+                  onChange={(e) => setNoticeMessage(e.target.value)}
+                />
                 <motion.button
                   whileTap={{ scale: 0.97 }}
                   whileHover={{ scale: 1.01 }}
-                  type="submit"
                   disabled={busy !== ""}
-                  className="shadow-glow-gold font-display inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-gold-400 to-gold-500 py-2.5 font-bold text-amber-950 ring-1 ring-white/40 transition hover:brightness-105 disabled:opacity-40"
+                  onClick={() =>
+                    void run("notice", async () => {
+                      const next = await sendJson("/api/notice", "POST", {
+                        delayMinutes: delay,
+                        message: noticeMessage,
+                        doctorId: noticeScope || undefined,
+                      });
+                      // Published — the message box resets.
+                      setNoticeMessage("");
+                      showToast("ঘোষণা দেওয়া হয়েছে।");
+                      return next;
+                    })
+                  }
+                  className="shadow-glow-gold font-display mt-3 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-gold-400 to-gold-500 py-3 font-bold text-amber-950 ring-1 ring-white/40 disabled:opacity-40"
                 >
-                  <UserPlusIcon className="h-5 w-5" />
-                  {busy === "add-doctor" ? "যোগ করা হচ্ছে…" : "ডাক্তার যোগ করুন"}
+                  <BellIcon className="h-5 w-5" />
+                  {busy === "notice" ? "পাঠানো হচ্ছে…" : "ঘোষণা দিন"}
                 </motion.button>
-              </form>
-            </div>
-          </section>
-          )}
 
-          {canManage && (
-          <section className={cardCls}>
-            <div className="flex items-center gap-3">
-              <IconBadge tone="coral" size="sm">
-                <CalendarIcon className="h-5 w-5" />
-              </IconBadge>
-              <h2 className="font-display text-lg font-bold">দিনের নিয়ন্ত্রণ</h2>
-            </div>
-            <div className="mt-3.5 flex gap-2">
-              {data.isPaused ? (
-                <motion.button
-                  whileTap={{ scale: 0.97 }}
-                  disabled={busy !== ""}
-                  onClick={() =>
-                    void run("day", () =>
-                      sendJson("/api/day", "POST", { action: "resume" }),
-                    )
-                  }
-                  className="shadow-glow inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 py-2.5 font-semibold text-white ring-1 ring-white/30 disabled:opacity-40"
-                >
-                  <PlayIcon className="h-5 w-5" />
-                  আবার শুরু
-                </motion.button>
-              ) : (
-                <motion.button
-                  whileTap={{ scale: 0.97 }}
-                  disabled={busy !== "" || data.ended}
-                  onClick={() =>
-                    void run("day", () =>
-                      sendJson("/api/day", "POST", { action: "pause" }),
-                    )
-                  }
-                  className="shadow-glow-gold inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-gold-400 to-gold-500 py-2.5 font-semibold text-amber-950 ring-1 ring-white/40 disabled:opacity-40"
-                >
-                  <PauseIcon className="h-5 w-5" />
-                  বিরতি দিন
-                </motion.button>
-              )}
-              {data.ended ? (
-                <motion.button
-                  whileTap={{ scale: 0.97 }}
-                  disabled={busy !== ""}
-                  onClick={() =>
-                    void run("day", () =>
-                      sendJson("/api/day", "POST", { action: "reopen" }),
-                    )
-                  }
-                  className="shadow-glow inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 py-2.5 font-semibold text-white ring-1 ring-white/30 disabled:opacity-40"
-                >
-                  <PlayIcon className="h-5 w-5" />
-                  আবার খুলুন
-                </motion.button>
-              ) : (
-                <motion.button
-                  whileTap={{ scale: 0.97 }}
-                  disabled={busy !== ""}
-                  onClick={() =>
-                    void run("day", () =>
-                      sendJson("/api/day", "POST", { action: "end" }),
-                    )
-                  }
-                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-2xl border-2 border-coral-500 py-2.5 font-semibold text-coral-600 transition hover:bg-coral-500 hover:text-white disabled:opacity-40 dark:text-coral-400"
-                >
-                  <FlagIcon className="h-5 w-5" />
-                  দিন শেষ
-                </motion.button>
-              )}
-            </div>
-            <div className="bn-text mt-3.5 rounded-2xl bg-emerald-600/[0.07] p-3.5 ring-1 ring-emerald-600/10 dark:bg-white/5 dark:ring-white/10">
-              <p className="mb-1.5 flex items-center gap-1.5 font-display text-sm font-bold">
-                <ClipboardIcon className="h-[1.1rem] w-[1.1rem]" />
-                দিনের হিসাব
-              </p>
-              <p className="whitespace-pre-line text-sm">{summaryText}</p>
-            </div>
-            <motion.button
-              whileTap={{ scale: 0.97 }}
-              onClick={() => void copySummary()}
-              className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-emerald-600/40 py-2.5 font-semibold text-emerald-700 transition hover:bg-emerald-600 hover:text-white dark:text-emerald-200"
-            >
-              {copied ? (
-                <CheckIcon className="h-5 w-5" />
-              ) : (
-                <CopyIcon className="h-5 w-5" />
-              )}
-              {copied ? "কপি হয়েছে!" : "হিসাব কপি করুন"}
-            </motion.button>
-          </section>
-          )}
+                {/* Active notices — one row per scope, each removable */}
+                {(data.notice ||
+                  data.doctors.some((d) => d.notice)) && (
+                  <div className="mt-5 border-t border-dashed border-emerald-900/10 pt-4 dark:border-white/10">
+                    <p className="font-display text-sm font-extrabold">
+                      চালু ঘোষণা
+                    </p>
+                    <ul className="mt-2.5 space-y-2">
+                      {data.notice && (
+                        <ActiveNoticeRow
+                          scopeLabel="সব ডাক্তার"
+                          minutes={data.notice.delayMinutes}
+                          message={data.notice.message}
+                          busy={busy === "notice-clear-global"}
+                          onDelete={() =>
+                            void run("notice-clear-global", () =>
+                              sendJson("/api/notice", "DELETE"),
+                            )
+                          }
+                        />
+                      )}
+                      {data.doctors
+                        .filter((d) => d.notice)
+                        .map((d) => (
+                          <ActiveNoticeRow
+                            key={d.id}
+                            scopeLabel={d.name}
+                            minutes={d.notice!.delayMinutes}
+                            message={d.notice!.message}
+                            busy={busy === `notice-clear-${d.id}`}
+                            onDelete={() =>
+                              void run(`notice-clear-${d.id}`, () =>
+                                sendJson(
+                                  `/api/notice?doctorId=${encodeURIComponent(d.id)}`,
+                                  "DELETE",
+                                ),
+                              )
+                            }
+                          />
+                        ))}
+                    </ul>
+                  </div>
+                )}
+                {scopeNotice && (
+                  <p className="bn-text mt-3 text-xs text-emerald-900/55 dark:text-emerald-100/55">
+                    এই scope-এ এখন {bn(scopeNotice.delayMinutes)} মিনিটের
+                    ঘোষণা চালু আছে — আবার ঘোষণা দিলে সেটাই বদলে যাবে।
+                  </p>
+                )}
+              </section>
+            )}
 
-          {/* QR poster — every signed-in role may print it. */}
-          <a
-            href="/poster"
-            className="flex w-full items-center justify-center gap-2 rounded-[1.75rem] border border-gold-500/50 bg-white/70 py-3.5 font-semibold text-amber-700 shadow-lift backdrop-blur-xl transition hover:bg-gold-400 hover:text-amber-950 dark:bg-white/[0.07] dark:text-gold-300 dark:hover:text-amber-950"
-          >
-            <QrIcon className="h-5 w-5" />
-            QR পোস্টার — রিসেপশনের জন্য প্রিন্ট করুন
-          </a>
+            {activeView === "doctors" && canManage && (
+              <section className={`${cardCls} mt-4`}>
+                <div className="flex items-center gap-3">
+                  <IconBadge tone="emerald" size="sm">
+                    <StethoscopeIcon className="h-5 w-5" />
+                  </IconBadge>
+                  <h2 className="font-display text-lg font-bold">ডাক্তারগণ</h2>
+                </div>
+                <p className="bn-text mt-2 text-sm text-emerald-900/60 dark:text-emerald-100/60">
+                  প্রতিটা ডাক্তারের নিজের আলাদা সিরিয়াল চলবে। প্রোফাইল
+                  বদলাতে ডাক্তারের পাশে "এডিট" চাপুন — ফর্ম শুধু তখনই খুলবে।
+                </p>
+                <div className="mt-3.5 space-y-3">
+                  {data.doctors.map((d) => (
+                    <DoctorEditForm
+                      key={d.id}
+                      doctor={d}
+                      canDelete={data.doctors.length > 1}
+                      onResult={async (next) => {
+                        await mutate(next, { revalidate: false });
+                      }}
+                      onError={setActionError}
+                      notify={showToast}
+                    />
+                  ))}
+                </div>
 
-          {canManage && me?.authConfigured && (
-            <AccountsPanel
-              doctors={data.doctors}
-              viewerRole={viewer?.role ?? ""}
-              notify={showToast}
-              onError={setActionError}
-            />
-          )}
-        </div>
+                <div className="mt-5 border-t border-dashed border-emerald-900/10 pt-4 dark:border-white/10">
+                  {!showAddDoctor ? (
+                    <button
+                      type="button"
+                      onClick={() => setShowAddDoctor(true)}
+                      className="shadow-glow-gold font-display inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-gold-400 to-gold-500 py-3 font-bold text-amber-950 ring-1 ring-white/40 transition hover:brightness-105 active:scale-[0.99]"
+                    >
+                      <UserPlusIcon className="h-5 w-5" />
+                      নতুন ডাক্তার যোগ করুন
+                    </button>
+                  ) : (
+                    <form
+                      className="space-y-3"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void addDoctor();
+                      }}
+                    >
+                      <p className="bn-text flex items-center gap-1.5 text-sm font-bold text-emerald-800 dark:text-emerald-200">
+                        <UserPlusIcon className="h-[1.05rem] w-[1.05rem]" />
+                        নতুন ডাক্তারের তথ্য
+                      </p>
+                      <div>
+                        <label className={labelCls}>
+                          <StethoscopeIcon />
+                          ডাক্তারের নাম *
+                        </label>
+                        <input
+                          className={inputCls}
+                          placeholder="যেমন: ডা. করিম উদ্দিন"
+                          value={newDocName}
+                          onChange={(e) => setNewDocName(e.target.value)}
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className={labelCls}>
+                          <GradCapIcon />
+                          ডিগ্রি / যোগ্যতা
+                        </label>
+                        <input
+                          className={inputCls}
+                          placeholder="যেমন: MBBS, FCPS (মেডিসিন)"
+                          value={newDocDegrees}
+                          onChange={(e) => setNewDocDegrees(e.target.value)}
+                        />
+                      </div>
+                      <div>
+                        <label className={labelCls}>
+                          <CrossBadgeIcon />
+                          বিশেষজ্ঞতা
+                        </label>
+                        <input
+                          className={inputCls}
+                          placeholder="যেমন: মেডিসিন বিশেষজ্ঞ"
+                          value={newDocSpecialty}
+                          onChange={(e) => setNewDocSpecialty(e.target.value)}
+                        />
+                      </div>
+                      <div>
+                        <label className={labelCls}>
+                          <AwardIcon />
+                          অভিজ্ঞতা
+                        </label>
+                        <input
+                          className={inputCls}
+                          placeholder="যেমন: ১২ বছরের অভিজ্ঞতা"
+                          value={newDocExperience}
+                          onChange={(e) => setNewDocExperience(e.target.value)}
+                        />
+                      </div>
+                      <div>
+                        <label className={labelCls}>
+                          <PinIcon />
+                          ডাক্তারের ছবির লিংক (URL)
+                        </label>
+                        <input
+                          className={inputCls}
+                          placeholder="https://… (না দিলে placeholder avatar দেখাবে)"
+                          value={newDocPhotoUrl}
+                          onChange={(e) => setNewDocPhotoUrl(e.target.value)}
+                          inputMode="url"
+                        />
+                      </div>
+                      <div>
+                        <label className={labelCls}>
+                          <HourglassIcon />
+                          প্রতি রোগী গড়ে কত মিনিট?
+                        </label>
+                        <input
+                          className={`${inputCls} font-num`}
+                          type="number"
+                          min={1}
+                          max={120}
+                          value={newDocAvg}
+                          onChange={(e) => setNewDocAvg(e.target.value)}
+                          required
+                        />
+                      </div>
+                      <div className="flex gap-2">
+                        <motion.button
+                          whileTap={{ scale: 0.97 }}
+                          type="submit"
+                          disabled={busy !== ""}
+                          className="shadow-glow-gold font-display inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-gold-400 to-gold-500 py-2.5 font-bold text-amber-950 ring-1 ring-white/40 transition hover:brightness-105 disabled:opacity-40"
+                        >
+                          <UserPlusIcon className="h-5 w-5" />
+                          {busy === "add-doctor" ? "যোগ করা হচ্ছে…" : "ডাক্তার যোগ করুন"}
+                        </motion.button>
+                        <button
+                          type="button"
+                          disabled={busy !== ""}
+                          onClick={() => setShowAddDoctor(false)}
+                          className="inline-flex items-center rounded-2xl border border-emerald-600/40 px-4 font-semibold text-emerald-700 transition hover:bg-emerald-600 hover:text-white disabled:opacity-40 dark:text-emerald-200"
+                        >
+                          বন্ধ করুন
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {activeView === "settings" && canManage && (
+              <>
+                <section className={`${cardCls} mt-4`}>
+                  <div className="flex items-center gap-3">
+                    <IconBadge tone="emerald" size="sm">
+                      <SlidersIcon className="h-5 w-5" />
+                    </IconBadge>
+                    <h2 className="font-display text-lg font-bold">চেম্বারের তথ্য</h2>
+                  </div>
+                  <form
+                    className="mt-3.5 space-y-3"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void saveSettings();
+                    }}
+                  >
+                    <div>
+                      <label className={labelCls}>
+                        <PinIcon />
+                        চেম্বারের নাম
+                      </label>
+                      <input
+                        className={inputCls}
+                        value={chamberName}
+                        onChange={(e) => setChamberName(e.target.value)}
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className={labelCls}>
+                        <PinIcon />
+                        চেম্বারের ঠিকানা
+                      </label>
+                      <input
+                        className={inputCls}
+                        placeholder="যেমন: হাউস ১২, রোড ৫, ধানমন্ডি, ঢাকা"
+                        value={chamberAddress}
+                        onChange={(e) => setChamberAddress(e.target.value)}
+                      />
+                    </div>
+                    <motion.button
+                      whileTap={{ scale: 0.97 }}
+                      whileHover={{ scale: 1.01 }}
+                      type="submit"
+                      disabled={busy !== ""}
+                      className="shadow-glow font-display inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 py-2.5 font-bold text-white ring-1 ring-white/30 transition hover:brightness-110 disabled:opacity-40"
+                    >
+                      <SaveIcon className="h-5 w-5" />
+                      {busy === "settings" ? "সেভ হচ্ছে…" : "সেভ করুন"}
+                    </motion.button>
+                  </form>
+                </section>
+
+                <section className={`${cardCls} mt-4`}>
+                  <div className="flex items-center gap-3">
+                    <IconBadge tone="coral" size="sm">
+                      <CalendarIcon className="h-5 w-5" />
+                    </IconBadge>
+                    <h2 className="font-display text-lg font-bold">দিনের নিয়ন্ত্রণ</h2>
+                  </div>
+                  <div className="mt-3.5 flex gap-2">
+                    {data.isPaused ? (
+                      <motion.button
+                        whileTap={{ scale: 0.97 }}
+                        disabled={busy !== ""}
+                        onClick={() =>
+                          void run("day", () =>
+                            sendJson("/api/day", "POST", { action: "resume" }),
+                          )
+                        }
+                        className="shadow-glow inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 py-2.5 font-semibold text-white ring-1 ring-white/30 disabled:opacity-40"
+                      >
+                        <PlayIcon className="h-5 w-5" />
+                        আবার শুরু
+                      </motion.button>
+                    ) : (
+                      <motion.button
+                        whileTap={{ scale: 0.97 }}
+                        disabled={busy !== "" || data.ended}
+                        onClick={() =>
+                          void run("day", () =>
+                            sendJson("/api/day", "POST", { action: "pause" }),
+                          )
+                        }
+                        className="shadow-glow-gold inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-gold-400 to-gold-500 py-2.5 font-semibold text-amber-950 ring-1 ring-white/40 disabled:opacity-40"
+                      >
+                        <PauseIcon className="h-5 w-5" />
+                        বিরতি দিন
+                      </motion.button>
+                    )}
+                    {data.ended ? (
+                      <motion.button
+                        whileTap={{ scale: 0.97 }}
+                        disabled={busy !== ""}
+                        onClick={() =>
+                          void run("day", () =>
+                            sendJson("/api/day", "POST", { action: "reopen" }),
+                          )
+                        }
+                        className="shadow-glow inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 py-2.5 font-semibold text-white ring-1 ring-white/30 disabled:opacity-40"
+                      >
+                        <PlayIcon className="h-5 w-5" />
+                        আবার খুলুন
+                      </motion.button>
+                    ) : (
+                      <motion.button
+                        whileTap={{ scale: 0.97 }}
+                        disabled={busy !== ""}
+                        onClick={() =>
+                          void run("day", () =>
+                            sendJson("/api/day", "POST", { action: "end" }),
+                          )
+                        }
+                        className="inline-flex flex-1 items-center justify-center gap-2 rounded-2xl border-2 border-coral-500 py-2.5 font-semibold text-coral-600 transition hover:bg-coral-500 hover:text-white disabled:opacity-40 dark:text-coral-400"
+                      >
+                        <FlagIcon className="h-5 w-5" />
+                        দিন শেষ
+                      </motion.button>
+                    )}
+                  </div>
+                  <div className="bn-text mt-3.5 rounded-2xl bg-emerald-600/[0.07] p-3.5 ring-1 ring-emerald-600/10 dark:bg-white/5 dark:ring-white/10">
+                    <p className="mb-1.5 flex items-center gap-1.5 font-display text-sm font-bold">
+                      <ClipboardIcon className="h-[1.1rem] w-[1.1rem]" />
+                      দিনের হিসাব — {doctor.name}
+                    </p>
+                    <p className="whitespace-pre-line text-sm">{summaryText}</p>
+                  </div>
+                  <motion.button
+                    whileTap={{ scale: 0.97 }}
+                    onClick={() => void copySummary()}
+                    className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-emerald-600/40 py-2.5 font-semibold text-emerald-700 transition hover:bg-emerald-600 hover:text-white dark:text-emerald-200"
+                  >
+                    {copied ? (
+                      <CheckIcon className="h-5 w-5" />
+                    ) : (
+                      <CopyIcon className="h-5 w-5" />
+                    )}
+                    {copied ? "কপি হয়েছে!" : "হিসাব কপি করুন"}
+                  </motion.button>
+                </section>
+
+                <a
+                  href="/poster"
+                  className="mt-4 flex w-full items-center justify-center gap-2 rounded-[1.75rem] border border-gold-500/50 bg-white/70 py-3.5 font-semibold text-amber-700 shadow-lift backdrop-blur-xl transition hover:bg-gold-400 hover:text-amber-950 dark:bg-white/[0.07] dark:text-gold-300 dark:hover:text-amber-950"
+                >
+                  <QrIcon className="h-5 w-5" />
+                  QR পোস্টার — রিসেপশনের জন্য প্রিন্ট করুন
+                </a>
+              </>
+            )}
+
+            {activeView === "accounts" && canManage && me?.authConfigured && (
+              <div className="mt-4">
+                <AccountsPanel
+                  doctors={data.doctors}
+                  viewerRole={viewer?.role ?? ""}
+                  notify={showToast}
+                  onError={setActionError}
+                />
+              </div>
+            )}
+          </motion.div>
+        </AnimatePresence>
       </div>
+
+      {/* ── Bottom bar (mobile) — thumb-friendly section nav ── */}
+      <nav
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-white/40 bg-white/85 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_30px_rgba(4,47,46,0.15)] backdrop-blur-xl dark:border-white/10 dark:bg-emerald-950/85 lg:hidden"
+        aria-label="ড্যাশবোর্ড মেনু"
+      >
+        <div className="mx-auto flex max-w-xl items-stretch justify-around px-1">
+          {navItems.map((item) => (
+            <button
+              key={item.key}
+              onClick={() => setView(item.key)}
+              aria-current={activeView === item.key ? "page" : undefined}
+              className={`relative flex flex-1 flex-col items-center gap-0.5 px-1 py-2 text-[0.62rem] font-bold transition active:scale-95 ${
+                activeView === item.key
+                  ? "text-emerald-600 dark:text-emerald-300"
+                  : "text-emerald-900/50 dark:text-emerald-100/50"
+              }`}
+            >
+              {activeView === item.key && (
+                <motion.span
+                  layoutId="bottom-bar-pill"
+                  className="absolute inset-x-1.5 top-1 bottom-1 rounded-2xl bg-emerald-600/12 ring-1 ring-emerald-600/20 dark:bg-emerald-400/15"
+                />
+              )}
+              <span className="relative [&>svg]:h-6 [&>svg]:w-6">{item.icon}</span>
+              <span className="relative">{item.label}</span>
+              {item.key === "queue" && doctor.counts.waiting > 0 && (
+                <span className="font-num absolute right-[16%] top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-coral-500 px-1 text-[0.6rem] font-extrabold text-white">
+                  {bn(doctor.counts.waiting)}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      </nav>
     </div>
   );
 }
@@ -1300,9 +1646,47 @@ function MiniButton({
   );
 }
 
+/** One live delay-notice row in the ঘোষণা view, with its own delete. */
+function ActiveNoticeRow({
+  scopeLabel,
+  minutes,
+  message,
+  busy,
+  onDelete,
+}: {
+  scopeLabel: string;
+  minutes: number;
+  message: string;
+  busy: boolean;
+  onDelete: () => void;
+}) {
+  return (
+    <li className="flex items-center gap-2.5 rounded-2xl bg-gold-400/15 px-3.5 py-2.5 ring-1 ring-gold-500/25 dark:bg-gold-400/10">
+      <BellIcon className="h-5 w-5 shrink-0 text-amber-600 dark:text-gold-300" />
+      <span className="bn-text min-w-0 flex-1 text-sm">
+        <span className="font-bold">{scopeLabel}</span>
+        <span className="font-num font-extrabold"> • {bn(minutes)} মিনিট</span>
+        <span className="block truncate text-emerald-900/60 dark:text-emerald-100/60">
+          {message}
+        </span>
+      </span>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={onDelete}
+        className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-coral-500/50 px-2.5 py-1.5 text-xs font-bold text-coral-600 transition hover:bg-coral-500 hover:text-white disabled:opacity-40 dark:text-coral-300"
+      >
+        <XIcon className="h-3.5 w-3.5" />
+        মুছুন
+      </button>
+    </li>
+  );
+}
+
 /**
- * One doctor's profile edit form (name, degrees, specialty, experience,
- * photo, minutes per patient) with save + guarded delete. Local state is
+ * One doctor's row in the ডাক্তারগণ view: a compact summary line with
+ * an এডিট toggle — the full profile form opens only on demand, so the
+ * list never sprawls. Saving closes the form again. Local state is
  * seeded from the doctor record; the parent keys it by doctor id.
  */
 function DoctorEditForm({
@@ -1318,6 +1702,7 @@ function DoctorEditForm({
   onError: (message: string) => void;
   notify: (message: string) => void;
 }) {
+  const [open, setOpen] = useState(false);
   const [name, setName] = useState(doctor.name);
   const [degrees, setDegrees] = useState(doctor.degrees ?? "");
   const [specialty, setSpecialty] = useState(doctor.specialty ?? "");
@@ -1341,6 +1726,7 @@ function DoctorEditForm({
         avgMinutesPerPatient: Number(avg),
       });
       await onResult(next);
+      setOpen(false);
       notify("ডাক্তারের প্রোফাইল সেভ হয়েছে।");
     } catch (err) {
       onError(err instanceof Error ? err.message : "কাজটি করা যায়নি।");
@@ -1370,109 +1756,131 @@ function DoctorEditForm({
 
   return (
     <div className="rounded-3xl border border-emerald-900/10 bg-white/60 p-3.5 dark:border-white/10 dark:bg-white/[0.04]">
-      <p className="font-display flex items-center gap-2 font-extrabold">
-        <StethoscopeIcon className="h-5 w-5" />
-        {doctor.name}
-        <span className="font-num ml-auto text-sm font-bold text-emerald-600 dark:text-emerald-300">
+      <div className="flex items-center gap-2">
+        <p className="font-display flex min-w-0 flex-1 items-center gap-2 font-extrabold">
+          <StethoscopeIcon className="h-5 w-5 shrink-0" />
+          <span className="truncate">{doctor.name}</span>
+        </p>
+        <span className="font-num shrink-0 text-sm font-bold text-emerald-600 dark:text-emerald-300">
           {bn(doctor.counts.total)} রোগী আজ
         </span>
-      </p>
-      <form className="mt-3 space-y-2.5" onSubmit={(e) => void save(e)}>
-        <input
-          className={inputCls}
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          required
-          aria-label="ডাক্তারের নাম"
-        />
-        <input
-          className={inputCls}
-          placeholder="ডিগ্রি — যেমন: MBBS, FCPS"
-          value={degrees}
-          onChange={(e) => setDegrees(e.target.value)}
-          aria-label="ডিগ্রি / যোগ্যতা"
-        />
-        <input
-          className={inputCls}
-          placeholder="বিশেষজ্ঞতা — যেমন: মেডিসিন বিশেষজ্ঞ"
-          value={specialty}
-          onChange={(e) => setSpecialty(e.target.value)}
-          aria-label="বিশেষজ্ঞতা"
-        />
-        <input
-          className={inputCls}
-          placeholder="অভিজ্ঞতা — যেমন: ১২ বছরের অভিজ্ঞতা"
-          value={experience}
-          onChange={(e) => setExperience(e.target.value)}
-          aria-label="অভিজ্ঞতা"
-        />
-        <input
-          className={inputCls}
-          placeholder="ছবির লিংক (URL) — না দিলে placeholder"
-          value={photoUrl}
-          onChange={(e) => setPhotoUrl(e.target.value)}
-          inputMode="url"
-          aria-label="ডাক্তারের ছবির লিংক"
-        />
-        <div className="flex items-center gap-2">
-          <label className="bn-text shrink-0 text-sm font-semibold">
-            প্রতি রোগী (মিনিট)
-          </label>
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          className={`font-display shrink-0 rounded-full px-3.5 py-1.5 text-sm font-bold ring-1 transition active:scale-95 ${
+            open
+              ? "bg-emerald-600/10 text-emerald-800 ring-emerald-600/25 dark:text-emerald-100"
+              : "shadow-glow bg-gradient-to-r from-emerald-500 to-teal-600 text-white ring-white/30"
+          }`}
+        >
+          {open ? "বন্ধ করুন" : "এডিট"}
+        </button>
+      </div>
+      {!open && doctor.specialty && (
+        <p className="bn-text mt-1 truncate pl-7 text-sm text-emerald-900/55 dark:text-emerald-100/55">
+          {doctor.specialty}
+          {doctor.degrees ? ` • ${doctor.degrees}` : ""}
+        </p>
+      )}
+      {open && (
+        <form className="mt-3 space-y-2.5" onSubmit={(e) => void save(e)}>
           <input
-            className={`${inputCls} font-num w-24 text-center`}
-            type="number"
-            min={1}
-            max={120}
-            value={avg}
-            onChange={(e) => setAvg(e.target.value)}
+            className={inputCls}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
             required
-            aria-label="প্রতি রোগী গড়ে কত মিনিট"
+            aria-label="ডাক্তারের নাম"
           />
-        </div>
-        <div className="flex gap-2">
-          <motion.button
-            whileTap={{ scale: 0.97 }}
-            type="submit"
-            disabled={busyLocal}
-            className="shadow-glow font-display inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 py-2 font-bold text-white ring-1 ring-white/30 transition hover:brightness-110 disabled:opacity-40"
-          >
-            <SaveIcon className="h-5 w-5" />
-            {busyLocal ? "সেভ হচ্ছে…" : "সেভ করুন"}
-          </motion.button>
-          {canDelete &&
-            (confirmingDelete ? (
-              <>
+          <input
+            className={inputCls}
+            placeholder="ডিগ্রি — যেমন: MBBS, FCPS"
+            value={degrees}
+            onChange={(e) => setDegrees(e.target.value)}
+            aria-label="ডিগ্রি / যোগ্যতা"
+          />
+          <input
+            className={inputCls}
+            placeholder="বিশেষজ্ঞতা — যেমন: মেডিসিন বিশেষজ্ঞ"
+            value={specialty}
+            onChange={(e) => setSpecialty(e.target.value)}
+            aria-label="বিশেষজ্ঞতা"
+          />
+          <input
+            className={inputCls}
+            placeholder="অভিজ্ঞতা — যেমন: ১২ বছরের অভিজ্ঞতা"
+            value={experience}
+            onChange={(e) => setExperience(e.target.value)}
+            aria-label="অভিজ্ঞতা"
+          />
+          <input
+            className={inputCls}
+            placeholder="ছবির লিংক (URL) — না দিলে placeholder"
+            value={photoUrl}
+            onChange={(e) => setPhotoUrl(e.target.value)}
+            inputMode="url"
+            aria-label="ডাক্তারের ছবির লিংক"
+          />
+          <div className="flex items-center gap-2">
+            <label className="bn-text shrink-0 text-sm font-semibold">
+              প্রতি রোগী (মিনিট)
+            </label>
+            <input
+              className={`${inputCls} font-num w-24 text-center`}
+              type="number"
+              min={1}
+              max={120}
+              value={avg}
+              onChange={(e) => setAvg(e.target.value)}
+              required
+              aria-label="প্রতি রোগী গড়ে কত মিনিট"
+            />
+          </div>
+          <div className="flex gap-2">
+            <motion.button
+              whileTap={{ scale: 0.97 }}
+              type="submit"
+              disabled={busyLocal}
+              className="shadow-glow font-display inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 py-2 font-bold text-white ring-1 ring-white/30 transition hover:brightness-110 disabled:opacity-40"
+            >
+              <SaveIcon className="h-5 w-5" />
+              {busyLocal ? "সেভ হচ্ছে…" : "সেভ করুন"}
+            </motion.button>
+            {canDelete &&
+              (confirmingDelete ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={busyLocal}
+                    onClick={() => void remove()}
+                    className="inline-flex items-center gap-1.5 rounded-2xl bg-coral-500 px-3.5 font-semibold text-white transition hover:bg-coral-600 disabled:opacity-40"
+                  >
+                    <XIcon className="h-4 w-4" />
+                    সত্যিই মুছুন
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyLocal}
+                    onClick={() => setConfirmingDelete(false)}
+                    className="inline-flex items-center rounded-2xl border border-emerald-600/40 px-3.5 font-semibold text-emerald-700 transition hover:bg-emerald-600 hover:text-white disabled:opacity-40 dark:text-emerald-200"
+                  >
+                    না
+                  </button>
+                </>
+              ) : (
                 <button
                   type="button"
                   disabled={busyLocal}
-                  onClick={() => void remove()}
-                  className="inline-flex items-center gap-1.5 rounded-2xl bg-coral-500 px-3.5 font-semibold text-white transition hover:bg-coral-600 disabled:opacity-40"
+                  onClick={() => setConfirmingDelete(true)}
+                  className="inline-flex items-center gap-1.5 rounded-2xl border border-coral-500/50 px-3.5 font-semibold text-coral-600 transition hover:bg-coral-500 hover:text-white disabled:opacity-40 dark:text-coral-400"
                 >
                   <XIcon className="h-4 w-4" />
-                  সত্যিই মুছুন
+                  মুছুন
                 </button>
-                <button
-                  type="button"
-                  disabled={busyLocal}
-                  onClick={() => setConfirmingDelete(false)}
-                  className="inline-flex items-center rounded-2xl border border-emerald-600/40 px-3.5 font-semibold text-emerald-700 transition hover:bg-emerald-600 hover:text-white disabled:opacity-40 dark:text-emerald-200"
-                >
-                  না
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                disabled={busyLocal}
-                onClick={() => setConfirmingDelete(true)}
-                className="inline-flex items-center gap-1.5 rounded-2xl border border-coral-500/50 px-3.5 font-semibold text-coral-600 transition hover:bg-coral-500 hover:text-white disabled:opacity-40 dark:text-coral-400"
-              >
-                <XIcon className="h-4 w-4" />
-                মুছুন
-              </button>
-            ))}
-        </div>
-      </form>
+              ))}
+          </div>
+        </form>
+      )}
     </div>
   );
 }

@@ -52,6 +52,13 @@ export interface PatientDTO {
   estimatedWaitMinutes: number | null;
 }
 
+/** A delay announcement as the client sees it. */
+export interface NoticeDTO {
+  delayMinutes: number;
+  message: string;
+  updatedAt: string;
+}
+
 /** One doctor's profile + their own independent queue for today. */
 export interface DoctorDTO {
   id: string;
@@ -61,6 +68,8 @@ export interface DoctorDTO {
   experience: string | null;
   photoUrl: string | null;
   avgMinutesPerPatient: number;
+  /** This doctor's OWN delay notice today (null = none). */
+  notice: NoticeDTO | null;
   nowServing: PatientDTO | null;
   waiting: PatientDTO[];
   finished: PatientDTO[];
@@ -77,7 +86,8 @@ export interface QueueState {
   ended: boolean;
   /** True when a staff password is configured (dashboard shows logout). */
   authEnabled: boolean;
-  notice: { delayMinutes: number; message: string; updatedAt: string } | null;
+  /** The chamber-wide delay notice (doctorId null), if any. */
+  notice: NoticeDTO | null;
   doctors: DoctorDTO[];
   own: PatientDTO | null;
 }
@@ -153,8 +163,17 @@ export async function ensureDoctors(): Promise<Doctor[]> {
 
 type DayWithRelations = Day & {
   patients: Patient[];
-  notice: Notice | null;
+  notices: Notice[];
 };
+
+function toNoticeDTO(notice: Notice | undefined): NoticeDTO | null {
+  if (!notice) return null;
+  return {
+    delayMinutes: notice.delayMinutes,
+    message: notice.message,
+    updatedAt: notice.updatedAt.toISOString(),
+  };
+}
 
 function toDTO(
   patient: Patient,
@@ -186,6 +205,7 @@ function buildDoctorQueue(
   doctor: Doctor,
   patients: Patient[],
   delay: number,
+  notice: NoticeDTO | null,
 ): { dto: DoctorDTO; dtoById: Map<string, PatientDTO> } {
   const avg = doctor.avgMinutesPerPatient;
   const mine = patients.filter((p) => p.doctorId === doctor.id);
@@ -214,6 +234,7 @@ function buildDoctorQueue(
       experience: doctor.experience,
       photoUrl: doctor.photoUrl,
       avgMinutesPerPatient: doctor.avgMinutesPerPatient,
+      notice,
       nowServing: inRoom ? dtoById.get(inRoom.id) ?? null : null,
       waiting: waiting.map((p) => dtoById.get(p.id)).filter(isDTO),
       finished: finished.map((p) => dtoById.get(p.id)).filter(isDTO),
@@ -230,9 +251,11 @@ function buildDoctorQueue(
 
 /**
  * Build the full state both pages render from. Each doctor has an
- * independent queue; the delay notice and pause/end stay chamber-wide.
- * Estimate rule per doctor: (people ahead × that doctor's avg minutes)
- * + announced delay.
+ * independent queue. Delay notices exist per doctor, plus one
+ * chamber-wide notice (doctorId null): a doctor's own notice wins
+ * for their queue, otherwise the chamber-wide one applies.
+ * Estimate rule per doctor: (people ahead × that doctor's avg
+ * minutes) + that doctor's effective announced delay.
  */
 export function buildState(
   settings: Settings,
@@ -240,12 +263,20 @@ export function buildState(
   day: DayWithRelations,
   own?: { doctorId: string; serial: number },
 ): QueueState {
-  const delay = day.notice?.delayMinutes ?? 0;
+  const globalNotice = day.notices.find((n) => n.doctorId === null);
   const doctorDTOs: DoctorDTO[] = [];
   let ownDTO: PatientDTO | null = null;
 
   for (const doctor of doctors) {
-    const { dto, dtoById } = buildDoctorQueue(doctor, day.patients, delay);
+    const ownNotice = day.notices.find((n) => n.doctorId === doctor.id);
+    const delay =
+      ownNotice?.delayMinutes ?? globalNotice?.delayMinutes ?? 0;
+    const { dto, dtoById } = buildDoctorQueue(
+      doctor,
+      day.patients,
+      delay,
+      toNoticeDTO(ownNotice),
+    );
     doctorDTOs.push(dto);
     if (own && own.doctorId === doctor.id) {
       const found = day.patients.find(
@@ -264,13 +295,7 @@ export function buildState(
     isPaused: day.isPaused,
     ended: day.endedAt !== null,
     authEnabled: isAnyAuthEnabled(),
-    notice: day.notice
-      ? {
-          delayMinutes: day.notice.delayMinutes,
-          message: day.notice.message,
-          updatedAt: day.notice.updatedAt.toISOString(),
-        }
-      : null,
+    notice: toNoticeDTO(globalNotice),
     doctors: doctorDTOs,
     own: ownDTO,
   };
@@ -288,7 +313,7 @@ export async function getQueueState(own?: {
     where: { id: today.id },
     include: {
       patients: { orderBy: { sortOrder: "asc" } },
-      notice: true,
+      notices: true,
     },
   });
   return buildState(settings, doctors, day, own);

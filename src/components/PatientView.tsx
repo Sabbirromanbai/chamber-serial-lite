@@ -265,7 +265,7 @@ export default function PatientView() {
       </motion.header>
 
       <div className="mt-4 space-y-4">
-        <NoticeBanner notice={data.notice} />
+        <NoticeBanner notice={doctor.notice ?? data.notice} />
 
         {data.isPaused && (
           <motion.p

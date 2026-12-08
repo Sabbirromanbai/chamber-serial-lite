@@ -33,6 +33,7 @@ export interface SessionUser {
   id: string;
   name: string;
   email: string;
+  image: string | null;
   role: Role;
   chamberId: string | null;
   doctorId: string | null;
@@ -71,6 +72,7 @@ export async function getSessionUser(
     id: u.id,
     name: u.name,
     email: u.email,
+    image: u.image ?? null,
     role: asRole(u.role),
     chamberId: u.chamberId ?? null,
     doctorId: u.doctorId ?? null,

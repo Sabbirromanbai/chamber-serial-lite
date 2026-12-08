@@ -23,7 +23,7 @@ import { logoutEverywhere } from "@/lib/logout";
  */
 
 const inputCls =
-  "w-full rounded-2xl border border-white/15 bg-white/10 px-3.5 py-3 text-base text-white shadow-inner outline-none transition placeholder:text-emerald-100/40 focus:border-gold-400 focus:ring-4 focus:ring-gold-400/25";
+  "w-full rounded-2xl border-2 border-white/35 bg-white/15 px-3.5 py-3 text-base text-white shadow-[inset_0_2px_5px_rgba(0,0,0,0.25)] outline-none transition placeholder:text-emerald-100/50 focus:border-gold-400 focus:ring-4 focus:ring-gold-400/25";
 
 type Mode = "loading" | "better-auth" | "legacy" | "open";
 
