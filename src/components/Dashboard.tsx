@@ -11,6 +11,7 @@ import { fileToImageDataUrl } from "@/lib/image";
 import AccountsPanel from "./AccountsPanel";
 import ProfileMenu from "./ProfileMenu";
 import { bn, dhakaTodayPretty, formatTime } from "@/lib/format";
+import { findPackage } from "@/lib/pricing";
 import { normalizeDigits } from "@/lib/search";
 import {
   EmptyState,
@@ -25,6 +26,7 @@ import {
   BellIcon,
   CalendarIcon,
   CameraIcon,
+  CashIcon,
   CheckIcon,
   ClipboardIcon,
   CopyIcon,
@@ -1418,6 +1420,7 @@ export default function Dashboard() {
 
             {activeView === "settings" && canManage && (
               <>
+                <SubscriptionCard />
                 <section className={`${cardCls} mt-4`}>
                   <div className="flex items-center gap-3">
                     <IconBadge tone="emerald" size="sm">
@@ -1972,5 +1975,141 @@ function DoctorEditForm({
         </form>
       )}
     </div>
+  );
+}
+
+/* ── Subscription + billing card (Owner / Super Admin, settings) ── */
+
+interface SubscriptionResponse {
+  chamberName?: string;
+  plan: string;
+  subEndsAt: string | null;
+  daysLeft: number | null;
+  totalPaid: number;
+  payments: {
+    id: string;
+    amount: number;
+    package: string;
+    months: number;
+    method: string;
+    note: string | null;
+    paidAt: string;
+  }[];
+}
+
+function SubscriptionCard() {
+  const { data: sub } = useSWR<SubscriptionResponse>(
+    "/api/subscription",
+    jsonFetcher,
+  );
+  if (!sub) return null;
+
+  const planLabel =
+    sub.plan === "MULTI"
+      ? "Multiple Doctor"
+      : sub.plan === "SINGLE"
+        ? "Single Doctor"
+        : "Free Trial (প্রথম মাস)";
+  const expired = sub.daysLeft !== null && sub.daysLeft < 0;
+  const endText = sub.subEndsAt
+    ? bn(
+        new Date(sub.subEndsAt).toLocaleDateString("en-GB", {
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+        }),
+      )
+    : null;
+
+  return (
+    <section className={`${cardCls} mt-4`}>
+      <div className="flex items-center gap-3">
+        <IconBadge tone="gold" size="sm">
+          <CashIcon className="h-5 w-5" />
+        </IconBadge>
+        <h2 className="font-display text-lg font-bold">সাবস্ক্রিপশন ও বিলিং</h2>
+        <span
+          className={`bn-text ml-auto shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ring-1 ${
+            expired
+              ? "bg-coral-500/10 text-coral-600 ring-coral-500/30 dark:text-coral-300"
+              : "bg-emerald-600/10 text-emerald-700 ring-emerald-600/20 dark:text-emerald-200"
+          }`}
+        >
+          {expired ? "মেয়াদ শেষ" : planLabel}
+        </span>
+      </div>
+      <div className="mt-3.5 grid grid-cols-2 gap-2.5">
+        <div className="rounded-2xl bg-emerald-600/[0.06] px-3.5 py-3 ring-1 ring-emerald-600/10 dark:bg-white/5 dark:ring-white/10">
+          <span className="bn-text block text-xs text-emerald-900/60 dark:text-emerald-100/60">
+            মেয়াদ শেষ হবে
+          </span>
+          <span className="font-display mt-0.5 block text-base font-extrabold">
+            {endText ?? "সেট হয়নি"}
+          </span>
+          {sub.daysLeft !== null && (
+            <span className="bn-text block text-xs font-semibold text-emerald-900/60 dark:text-emerald-100/60">
+              {expired
+                ? `${bn(Math.abs(sub.daysLeft))} দিন আগে শেষ হয়েছে`
+                : `আর ${bn(sub.daysLeft)} দিন বাকি`}
+            </span>
+          )}
+        </div>
+        <div className="rounded-2xl bg-emerald-600/[0.06] px-3.5 py-3 ring-1 ring-emerald-600/10 dark:bg-white/5 dark:ring-white/10">
+          <span className="bn-text block text-xs text-emerald-900/60 dark:text-emerald-100/60">
+            মোট পরিশোধ
+          </span>
+          <span className="font-display font-num mt-0.5 block text-base font-extrabold">
+            ৳{bn(sub.totalPaid)}
+          </span>
+          <span className="bn-text block text-xs font-semibold text-emerald-900/60 dark:text-emerald-100/60">
+            {bn(sub.payments.length)}টি payment
+          </span>
+        </div>
+      </div>
+      {expired && (
+        <p className="bn-text mt-3 flex items-start gap-2 rounded-2xl border border-coral-500/30 bg-coral-500/10 px-3.5 py-2.5 text-sm font-semibold text-coral-700 dark:text-coral-200">
+          <AlertIcon className="mt-0.5 h-5 w-5 shrink-0" />
+          সাবস্ক্রিপশনের মেয়াদ শেষ হয়ে গেছে — renew করতে Admin-এর সাথে
+          যোগাযোগ করুন।
+        </p>
+      )}
+      {sub.payments.length > 0 ? (
+        <ul className="mt-3.5 space-y-2">
+          {sub.payments.map((p) => (
+            <li
+              key={p.id}
+              className="flex items-center gap-3 rounded-2xl bg-emerald-600/[0.06] px-3.5 py-2.5 ring-1 ring-emerald-600/10 dark:bg-white/5 dark:ring-white/10"
+            >
+              <IconBadge tone="emerald" size="sm">
+                <CashIcon className="h-5 w-5" />
+              </IconBadge>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-semibold">
+                  {findPackage(p.package)?.label ?? p.package}
+                </span>
+                <span className="bn-text block truncate text-xs text-emerald-900/60 dark:text-emerald-100/60">
+                  {p.method}
+                  {p.note ? ` • ${p.note}` : ""} •{" "}
+                  {bn(
+                    new Date(p.paidAt).toLocaleDateString("en-GB", {
+                      day: "numeric",
+                      month: "short",
+                      year: "numeric",
+                    }),
+                  )}
+                </span>
+              </span>
+              <span className="font-num shrink-0 font-extrabold text-emerald-700 dark:text-emerald-200">
+                ৳{bn(p.amount)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="bn-text mt-3 text-sm text-emerald-900/60 dark:text-emerald-100/60">
+          এখনো কোনো payment হয়নি — প্রথম মাস সম্পূর্ণ free।
+        </p>
+      )}
+    </section>
   );
 }
