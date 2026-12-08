@@ -34,8 +34,9 @@ import {
  * how it works, locked pricing, FAQ, demo request). The only live part
  * is the "এখন লাইভ" strip, which reads the real queue state from
  * /api/state and links into the patient page. Chamber users enter via
- * the লগইন button (/login); the Super Admin has a separate entry in
- * the footer (/admin/login). Patients never log in.
+ * the লগইন button (/login); the Super Admin door (/admin/login) is
+ * unlisted — no public link to it (owner's decision, 2026-12-08).
+ * Patients never log in.
  */
 
 const container = {
@@ -618,10 +619,6 @@ export default function LandingPage() {
             </Link>
             <Link href="/login" className="text-emerald-700 underline-offset-4 hover:underline dark:text-emerald-300">
               চেম্বার লগইন
-            </Link>
-            <Link href="/admin/login" className="inline-flex items-center gap-1.5 text-gold-700 underline-offset-4 hover:underline dark:text-gold-300">
-              <ShieldIcon className="h-4 w-4" />
-              Admin লগইন
             </Link>
           </nav>
           <p className="font-num mt-4 text-xs font-medium text-emerald-900/45 dark:text-emerald-100/45">
