@@ -47,29 +47,46 @@ function maskStatePhones(state: QueueState): QueueState {
 }
 
 /**
- * Full queue state for every doctor.
+ * Full queue state for ONE chamber's doctors.
  * Optional ?doctor=<id>&serial=12 adds that patient's own position.
  *
- * Public for patients (no login) — but a signed-in chamber account
- * (OWNER / STAFF / DOCTOR) whose subscription has expired gets the
- * 403 SUBSCRIPTION_EXPIRED block instead: the dashboard must not
+ * Chamber scoping (A-to-Z test finding F1): a signed-in chamber
+ * account (OWNER / STAFF / DOCTOR) always gets ITS OWN chamber's
+ * state — never another chamber's doctors or queue. Anonymous
+ * visitors get the default chamber (the public patient page / QR),
+ * unless the link names a chamber with ?chamber=<id> (a per-chamber
+ * QR) — a chamber id that does not exist falls back to the default
+ * chamber, so a stale QR never hard-errors. SUPER_ADMIN sees the
+ * default chamber, or the ?chamber= one when named.
+ *
+ * A signed-in chamber account whose subscription has expired gets
+ * the 403 SUBSCRIPTION_EXPIRED block instead: the dashboard must not
  * keep working off this feed. SUPER_ADMIN is never blocked. For
- * anonymous visitors the state itself carries the default chamber's
+ * anonymous visitors the state itself carries the chamber's
  * subscription flag, and an expired chamber's queue is not served
  * (see getQueueState).
  */
 export async function GET(request: Request) {
   try {
-    const user = await getSessionUser(request);
-    if (user && user.role !== "SUPER_ADMIN") {
-      // Same cold-start ride-through as the state itself (withDbRetry):
-      // a waking database must not turn this check into a 500 either.
-      const sub = await withDbRetry(() =>
-        getChamberSubscription(user.chamberId ?? DEFAULT_CHAMBER_ID),
-      );
-      if (sub?.expired) throw new SubscriptionExpiredError(sub.subEndsAt);
-    }
     const params = new URL(request.url).searchParams;
+    const user = await getSessionUser(request);
+
+    let chamberId = DEFAULT_CHAMBER_ID;
+    if (user && user.role !== "SUPER_ADMIN") {
+      chamberId = user.chamberId ?? DEFAULT_CHAMBER_ID;
+    } else {
+      const requested = params.get("chamber");
+      if (requested && requested !== DEFAULT_CHAMBER_ID) {
+        // Same cold-start ride-through as the state itself
+        // (withDbRetry): a waking database must not turn this check
+        // into a 500 either.
+        const exists = await withDbRetry(() =>
+          getChamberSubscription(requested),
+        );
+        if (exists) chamberId = requested;
+      }
+    }
+
     const rawSerial = params.get("serial");
     const doctorId = params.get("doctor");
     const serial = rawSerial ? Number(rawSerial) : undefined;
@@ -77,7 +94,19 @@ export async function GET(request: Request) {
       doctorId && serial !== undefined && Number.isInteger(serial)
         ? { doctorId, serial }
         : undefined;
-    const state = await getQueueState(own);
+
+    if (user && user.role !== "SUPER_ADMIN") {
+      // The expiry gate and the state load are independent — run
+      // them together (F3) instead of one after the other.
+      const [sub, state] = await Promise.all([
+        withDbRetry(() => getChamberSubscription(chamberId)),
+        getQueueState(chamberId, own),
+      ]);
+      if (sub?.expired) throw new SubscriptionExpiredError(sub.subEndsAt);
+      return NextResponse.json(state);
+    }
+
+    const state = await getQueueState(chamberId, own);
     // Anonymous (patient-page) readers get masked phone numbers;
     // signed-in chamber accounts get the full state.
     return NextResponse.json(user ? state : maskStatePhones(state));

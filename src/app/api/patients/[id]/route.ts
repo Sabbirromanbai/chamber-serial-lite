@@ -37,6 +37,8 @@ export async function POST(
     if (!patient) throw new Error("রোগীকে পাওয়া যায়নি।");
     await assertDoctorInChamber(actor, patient.doctorId);
     if (patient.day.endedAt) throw new Error("আজকের চেম্বার শেষ হয়ে গেছে।");
+    // The response state is the chamber this patient belongs to (F1).
+    const chamberId = patient.day.chamberId;
 
     const now = new Date();
     if (action === "done") {
@@ -65,7 +67,7 @@ export async function POST(
         },
       });
     }
-    return NextResponse.json(await getQueueState());
+    return NextResponse.json(await getQueueState(chamberId));
   } catch (err) {
     return errorResponse(err);
   }

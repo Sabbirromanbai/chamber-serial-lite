@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { assertDayOpen, getQueueState, getTodayDay } from "@/lib/queue";
+import {
+  assertDayOpen,
+  DEFAULT_CHAMBER_ID,
+  getQueueState,
+  getTodayDay,
+} from "@/lib/queue";
 import { asInt, asString, errorResponse, readJson } from "@/lib/api";
 import {
   assertDoctorInChamber,
@@ -46,7 +51,10 @@ export async function POST(request: Request) {
     if (!doctor) throw new Error("ডাক্তারকে পাওয়া যায়নি।");
     await assertDoctorInChamber(actor, doctorId);
 
-    const day = await getTodayDay();
+    // The patient lands in the DOCTOR'S chamber's day (F1) — the day
+    // is per-chamber, so serials never mix across chambers.
+    const chamberId = doctor.chamberId ?? DEFAULT_CHAMBER_ID;
+    const day = await getTodayDay(chamberId);
     assertDayOpen(day);
 
     // Next serial = highest serial in this doctor's queue today + 1.
@@ -68,7 +76,9 @@ export async function POST(request: Request) {
         age,
       },
     });
-    return NextResponse.json(await getQueueState(), { status: 201 });
+    return NextResponse.json(await getQueueState(chamberId), {
+      status: 201,
+    });
   } catch (err) {
     return errorResponse(err);
   }

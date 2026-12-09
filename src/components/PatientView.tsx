@@ -67,6 +67,10 @@ function ServiceOffNotice({ chamberName }: { chamberName?: string }) {
 
 export default function PatientView() {
   const [ownSel, setOwnSel] = useState<OwnSelection | null>(null);
+  // A per-chamber QR/link (?chamber=<id>) scopes this page to that
+  // chamber's queue (F1); without it the page is the default
+  // chamber's, exactly as before.
+  const [chamberId, setChamberId] = useState<string | null>(null);
   const [doctorId, setDoctorId] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [loaded, setLoaded] = useState(false);
@@ -78,8 +82,11 @@ export default function PatientView() {
   // Remember the patient's doctor + serial on this device. A ?doctor=
   // link (e.g. from the homepage) preselects that doctor.
   useEffect(() => {
-    const fromUrl = new URLSearchParams(window.location.search).get("doctor");
+    const params = new URLSearchParams(window.location.search);
+    const fromUrl = params.get("doctor");
     if (fromUrl) setDoctorId(fromUrl);
+    const chamberFromUrl = params.get("chamber");
+    if (chamberFromUrl) setChamberId(chamberFromUrl);
     const saved = window.localStorage.getItem(STORAGE_KEY);
     if (saved) {
       try {
@@ -100,11 +107,16 @@ export default function PatientView() {
     setLoaded(true);
   }, []);
 
+  const chamberQuery = chamberId
+    ? `chamber=${encodeURIComponent(chamberId)}`
+    : null;
   const { data, error } = useSWR<QueueState>(
     loaded
       ? ownSel
-        ? `/api/state?doctor=${ownSel.doctorId}&serial=${ownSel.serial}`
-        : "/api/state"
+        ? `/api/state?doctor=${ownSel.doctorId}&serial=${ownSel.serial}${chamberQuery ? `&${chamberQuery}` : ""}`
+        : chamberQuery
+          ? `/api/state?${chamberQuery}`
+          : "/api/state"
       : null,
     fetcher,
     { refreshInterval: 4000, ...stateSwrConfig },

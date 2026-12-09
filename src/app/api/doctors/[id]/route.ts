@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getQueueState, getTodayDay } from "@/lib/queue";
+import {
+  DEFAULT_CHAMBER_ID,
+  ensureDoctors,
+  getQueueState,
+  getTodayDay,
+} from "@/lib/queue";
 import { errorResponse, parseDoctorFields, readJson } from "@/lib/api";
 import {
   assertDoctorInChamber,
@@ -29,7 +34,9 @@ export async function PUT(
     if (!doctor) throw new Error("ডাক্তারকে পাওয়া যায়নি।");
     await assertDoctorInChamber(actor, id);
     await prisma.doctor.update({ where: { id }, data: fields });
-    return NextResponse.json(await getQueueState());
+    return NextResponse.json(
+      await getQueueState(doctor.chamberId ?? DEFAULT_CHAMBER_ID),
+    );
   } catch (err) {
     return errorResponse(err);
   }
@@ -53,17 +60,21 @@ export async function DELETE(
     const doctor = await prisma.doctor.findUnique({ where: { id } });
     if (!doctor) throw new Error("ডাক্তারকে পাওয়া যায়নি।");
     await assertDoctorInChamber(actor, id);
-    const total = await prisma.doctor.count();
-    if (total <= 1)
+    // The "at least one doctor" rule and the today check are scoped
+    // to the doctor's OWN chamber (F1) — other chambers' doctors and
+    // days must not block or be counted here.
+    const chamberId = doctor.chamberId ?? DEFAULT_CHAMBER_ID;
+    const chamberDoctors = await ensureDoctors(chamberId);
+    if (chamberDoctors.length <= 1)
       throw new Error("কমপক্ষে একজন ডাক্তার থাকতেই হবে।");
-    const today = await getTodayDay();
+    const today = await getTodayDay(chamberId);
     const todaysPatients = await prisma.patient.count({
       where: { dayId: today.id, doctorId: id },
     });
     if (todaysPatients > 0)
       throw new Error("আজ এই ডাক্তারের রোগী আছে — আজ তাকে মোছা যাবে না।");
     await prisma.doctor.delete({ where: { id } });
-    return NextResponse.json(await getQueueState());
+    return NextResponse.json(await getQueueState(chamberId));
   } catch (err) {
     return errorResponse(err);
   }

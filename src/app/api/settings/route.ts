@@ -1,18 +1,28 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getQueueState, getSettings } from "@/lib/queue";
+import {
+  DEFAULT_CHAMBER_ID,
+  getQueueState,
+  getSettings,
+} from "@/lib/queue";
 import { asString, errorResponse, optionalText, readJson } from "@/lib/api";
 import {
   assertRole,
   CHAMBER_MANAGE_ROLES,
   resolveActor,
 } from "@/lib/session";
-import { assertChamberSubscriptionActive } from "@/lib/subscription";
+import {
+  actorChamberId,
+  assertChamberSubscriptionActive,
+} from "@/lib/subscription";
 
 export const dynamic = "force-dynamic";
 
 /**
- * Save chamber-level settings: the chamber name and address.
+ * Save chamber-level settings: the chamber name and address — of the
+ * ACTOR'S OWN chamber only (F1: settings are per-chamber now, never
+ * one platform-wide row). SUPER_ADMIN and legacy/open actors run the
+ * default chamber, as before.
  * Doctor profiles live on the Doctor records now (see /api/doctors).
  */
 export async function PUT(request: Request) {
@@ -27,12 +37,13 @@ export async function PUT(request: Request) {
       throw new Error("চেম্বারের নাম ঠিক করে লিখুন।");
     const chamberAddress = optionalText(body, "chamberAddress", 200, "ঠিকানা");
 
-    await getSettings(); // make sure the singleton row exists
+    const chamberId = actorChamberId(actor) ?? DEFAULT_CHAMBER_ID;
+    const settings = await getSettings(chamberId); // make sure the row exists
     await prisma.settings.update({
-      where: { id: 1 },
+      where: { id: settings.id },
       data: { chamberName, chamberAddress },
     });
-    return NextResponse.json(await getQueueState());
+    return NextResponse.json(await getQueueState(chamberId));
   } catch (err) {
     return errorResponse(err);
   }

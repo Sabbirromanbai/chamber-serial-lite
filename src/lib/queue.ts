@@ -9,6 +9,7 @@ import type {
 import { prisma } from "./prisma";
 import { dhakaToday } from "./format";
 import { isAnyAuthEnabled } from "./auth-config";
+import { HttpError } from "./api";
 import { toChamberSubscription } from "./subscription";
 
 /**
@@ -77,13 +78,91 @@ function isTransientDbError(err: unknown): boolean {
 }
 
 /** The default chamber row, created from the settings on first run. */
-export async function ensureDefaultChamber(): Promise<Chamber> {
-  const settings = await getSettings();
+export async function ensureDefaultChamber(
+  knownSettings?: Settings,
+): Promise<Chamber> {
+  const settings = knownSettings ?? (await getSettings(DEFAULT_CHAMBER_ID));
   return prisma.chamber.upsert({
     where: { id: DEFAULT_CHAMBER_ID },
     update: {},
     create: { id: DEFAULT_CHAMBER_ID, name: settings.chamberName },
   });
+}
+
+/**
+ * Any chamber row by id. The default chamber is auto-created; every
+ * other chamber must already exist (the Super Admin creates it from
+ * the Admin Panel) — a state request naming a chamber that does not
+ * exist is an error, never a reason to invent tenant data.
+ */
+export async function ensureChamberRow(
+  chamberId: string,
+  knownSettings?: Settings,
+): Promise<Chamber> {
+  if (chamberId === DEFAULT_CHAMBER_ID) {
+    return ensureDefaultChamber(knownSettings);
+  }
+  const chamber = await prisma.chamber.findUnique({
+    where: { id: chamberId },
+  });
+  if (!chamber) throw new HttpError(404, "চেম্বার পাওয়া যায়নি।");
+  return chamber;
+}
+
+/** True for a Prisma unique-constraint failure (P2002). */
+function isUniqueViolation(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    (err as { code?: unknown }).code === "P2002"
+  );
+}
+
+let chamberScopeIndexesPromise: Promise<void> | null = null;
+
+/**
+ * Phase 1 of chamber-scoping the queue layer (A-to-Z test finding
+ * F1): the unique rules Settings(chamberId) and Day(chamberId, date)
+ * — and dropping the old platform-wide unique index on Day(date) —
+ * are applied here at runtime with idempotent raw SQL, because the
+ * Cloudflare build's plain `prisma db push` refuses schema diffs
+ * that add unique constraints (the same pattern Step A's serial
+ * index used). The indexes are created under Prisma's own default
+ * names, so phase 2 can declare the constraints in the schema with
+ * db push as a no-op and remove this helper. Index housekeeping must
+ * never break the queue: failures are swallowed and retried by the
+ * next isolate.
+ */
+export function ensureChamberScopeIndexes(): Promise<void> {
+  if (!chamberScopeIndexesPromise) {
+    chamberScopeIndexesPromise = (async () => {
+      const url = process.env.DATABASE_URL ?? "";
+      if (!url.startsWith("postgres")) return; // local SQLite dev
+      try {
+        await prisma.$executeRawUnsafe(
+          `CREATE UNIQUE INDEX IF NOT EXISTS "Settings_chamberId_key" ON "Settings"("chamberId")`,
+        );
+        await prisma.$executeRawUnsafe(
+          `CREATE UNIQUE INDEX IF NOT EXISTS "Day_chamberId_date_key" ON "Day"("chamberId", "date")`,
+        );
+        // Drop whatever single-column unique index on Day(date) the
+        // pre-tenancy schema created (Prisma's name is
+        // "Day_date_key", but look it up instead of assuming).
+        await prisma.$executeRawUnsafe(
+          `DO $$ DECLARE r record; BEGIN
+             FOR r IN SELECT indexname FROM pg_indexes
+               WHERE tablename = 'Day'
+                 AND indexdef LIKE 'CREATE UNIQUE INDEX%'
+                 AND indexdef LIKE '%(date)'
+             LOOP EXECUTE format('DROP INDEX IF EXISTS %I', r.indexname); END LOOP;
+           END $$;`,
+        );
+      } catch {
+        chamberScopeIndexesPromise = null;
+      }
+    })();
+  }
+  return chamberScopeIndexesPromise;
 }
 
 export const STATUS = {
@@ -150,7 +229,7 @@ export interface QueueState {
   doctors: DoctorDTO[];
   own: PatientDTO | null;
   /**
-   * The default chamber's subscription state. When `expired` is true
+   * This chamber's subscription state. When `expired` is true
    * the queue above is deliberately emptied (doctors/own/notice) —
    * the service is off until the Super Admin renews (see
    * src/lib/subscription.ts). plan/daysLeft feed the dashboard's
@@ -164,56 +243,145 @@ export interface QueueState {
   };
 }
 
-/** The single settings row, created with friendly defaults on first run. */
-export async function getSettings(): Promise<Settings> {
-  return prisma.settings.upsert({
-    where: { id: 1 },
-    update: {},
-    create: {
-      id: 1,
-      doctorName: "ডা. আপনার নাম",
-      chamberName: "আমার চেম্বার",
-      avgMinutesPerPatient: 10,
-    },
+/**
+ * One chamber's settings row, created with friendly defaults on first
+ * touch. Read-first (F3): the hot path is a single indexed lookup —
+ * the create below runs only on a chamber's very first touch, never
+ * as an upsert write on every read. The default chamber keeps id 1
+ * and the legacy defaults; a named chamber starts from its Chamber
+ * row's name. Settings.id is a plain Int key (schema default 1), so
+ * the create allocates the next id itself and tolerates a lost race.
+ */
+export async function getSettings(
+  chamberId: string = DEFAULT_CHAMBER_ID,
+): Promise<Settings> {
+  const existing = await prisma.settings.findFirst({
+    where: { chamberId },
   });
-}
+  if (existing) return existing;
 
-/** Today's Day row (Asia/Dhaka date), created on first touch. */
-export async function getTodayDay(): Promise<Day> {
-  const date = dhakaToday();
-  return prisma.day.upsert({
-    where: { date },
-    update: {},
-    create: { date },
-  });
+  let chamberName = "আমার চেম্বার";
+  if (chamberId !== DEFAULT_CHAMBER_ID) {
+    const chamber = await prisma.chamber.findUnique({
+      where: { id: chamberId },
+      select: { name: true },
+    });
+    if (chamber) chamberName = chamber.name;
+  }
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const found = await prisma.settings.findFirst({
+      where: { chamberId },
+    });
+    if (found) return found;
+    const max = await prisma.settings.aggregate({ _max: { id: true } });
+    try {
+      return await prisma.settings.create({
+        data: {
+          id: (max._max.id ?? 0) + 1,
+          chamberId,
+          doctorName: "ডা. আপনার নাম",
+          chamberName,
+          avgMinutesPerPatient: 10,
+        },
+      });
+    } catch (err) {
+      if (!isUniqueViolation(err)) throw err;
+      // Lost a first-touch race (same chamber, or same id) — loop and
+      // re-read; the row we want may already exist now.
+    }
+  }
+  const row = await prisma.settings.findFirst({ where: { chamberId } });
+  if (row) return row;
+  throw new Error("চেম্বারের তথ্য তৈরি করা যায়নি।");
 }
 
 /**
- * All doctors, in display order. On the very first run (no doctors yet)
- * the legacy single-doctor profile from Settings becomes Doctor #1 and
- * any patients recorded before multi-doctor support are attached to
- * them, so upgrading never loses the existing queue.
+ * One chamber's Day row for today (Asia/Dhaka date), created on first
+ * touch. Read-first like getSettings — no upsert write on the hot
+ * path.
  */
-export async function ensureDoctors(): Promise<Doctor[]> {
-  await ensureDefaultChamber();
+export async function getTodayDay(
+  chamberId: string = DEFAULT_CHAMBER_ID,
+): Promise<Day> {
+  const date = dhakaToday();
+  const existing = await prisma.day.findFirst({
+    where: { chamberId, date },
+  });
+  if (existing) return existing;
+  try {
+    return await prisma.day.create({ data: { chamberId, date } });
+  } catch (err) {
+    if (isUniqueViolation(err)) {
+      const row = await prisma.day.findFirst({
+        where: { chamberId, date },
+      });
+      if (row) return row;
+    }
+    throw err;
+  }
+}
+
+/**
+ * Today's Day row WITH its patients and notices, for the state feed.
+ * A brand-new day has no patients or notices yet, so the create path
+ * skips the second query entirely.
+ */
+async function getTodayDayWithRelations(
+  chamberId: string,
+): Promise<DayWithRelations> {
+  const date = dhakaToday();
+  const day = await prisma.day.findFirst({
+    where: { chamberId, date },
+    include: {
+      patients: { orderBy: { sortOrder: "asc" } },
+      notices: true,
+    },
+  });
+  if (day) return day;
+  const created = await getTodayDay(chamberId);
+  return { ...created, patients: [], notices: [] };
+}
+
+/**
+ * One chamber's doctors, in display order. For the DEFAULT chamber
+ * only, the pre-tenancy behaviour is preserved: doctors created
+ * before chamber links existed are adopted (chamberId backfilled),
+ * and on the very first run the legacy single-doctor profile from
+ * Settings becomes Doctor #1, with any patients recorded before
+ * multi-doctor support attached to them — upgrading never loses the
+ * existing queue. Other chambers simply have the doctors their owner
+ * added (possibly none yet).
+ */
+export async function ensureDoctors(
+  chamberId: string = DEFAULT_CHAMBER_ID,
+  knownSettings?: Settings,
+): Promise<Doctor[]> {
+  if (chamberId !== DEFAULT_CHAMBER_ID) {
+    return prisma.doctor.findMany({
+      where: { chamberId },
+      orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+    });
+  }
+
+  await ensureDefaultChamber(knownSettings);
   const existing = await prisma.doctor.findMany({
+    where: { OR: [{ chamberId }, { chamberId: null }] },
     orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
   });
   if (existing.length > 0) {
-    // Backfill the chamber link for doctors created before tenancy.
+    // Backfill the chamber link for doctors created before tenancy
+    // (in memory — no second query needed).
     if (existing.some((d) => d.chamberId === null)) {
       await prisma.doctor.updateMany({
         where: { chamberId: null },
-        data: { chamberId: DEFAULT_CHAMBER_ID },
+        data: { chamberId },
       });
-      return prisma.doctor.findMany({
-        orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
-      });
+      return existing.map((d) => ({ ...d, chamberId }));
     }
     return existing;
   }
 
-  const settings = await getSettings();
+  const settings = knownSettings ?? (await getSettings(chamberId));
   const doctor = await prisma.doctor.create({
     data: {
       name: settings.doctorName,
@@ -223,7 +391,7 @@ export async function ensureDoctors(): Promise<Doctor[]> {
       photoUrl: settings.doctorPhotoUrl,
       avgMinutesPerPatient: settings.avgMinutesPerPatient,
       sortOrder: 0,
-      chamberId: DEFAULT_CHAMBER_ID,
+      chamberId,
     },
   });
   await prisma.patient.updateMany({
@@ -373,39 +541,52 @@ export function buildState(
   };
 }
 
-/** Load settings + doctors + today with all relations and build the DTO. */
-export async function getQueueState(own?: {
-  doctorId: string;
-  serial: number;
-}): Promise<QueueState> {
+/**
+ * Load ONE chamber's full state (settings + its doctors + its today,
+ * with all relations) and build the DTO. Every read is scoped by
+ * chamberId (F1) — no other chamber's doctors, patients, settings,
+ * day state or notices can appear here.
+ */
+export async function getQueueState(
+  chamberId: string = DEFAULT_CHAMBER_ID,
+  own?: {
+    doctorId: string;
+    serial: number;
+  },
+): Promise<QueueState> {
   // The state feed is the app's heartbeat (patient page, homepage,
   // dashboard, poster) — ride through a waking database instead of
   // answering 500 (see withDbRetry).
-  return withDbRetry(() => loadQueueState(own));
+  return withDbRetry(() => loadQueueState(chamberId, own));
 }
 
-async function loadQueueState(own?: {
-  doctorId: string;
-  serial: number;
-}): Promise<QueueState> {
-  const settings = await getSettings();
-  const doctors = await ensureDoctors();
-  const today = await getTodayDay();
-  const day = await prisma.day.findUniqueOrThrow({
-    where: { id: today.id },
-    include: {
-      patients: { orderBy: { sortOrder: "asc" } },
-      notices: true,
-    },
-  });
+async function loadQueueState(
+  chamberId: string,
+  own?: {
+    doctorId: string;
+    serial: number;
+  },
+): Promise<QueueState> {
+  await ensureChamberScopeIndexes();
+  const settings = await getSettings(chamberId);
+  // F3: the chamber row, the doctor list and today's day (with its
+  // patients + notices) are independent reads — run them in ONE
+  // parallel wave instead of the old chain of ~9 sequential Neon
+  // round trips (each an upsert or a find-then-refetch). Together
+  // with the read-first helpers above, a warm state load is now:
+  // settings lookup → one parallel wave → DTO build.
+  const [chamber, doctors, day] = await Promise.all([
+    ensureChamberRow(chamberId, settings),
+    ensureDoctors(chamberId, settings),
+    getTodayDayWithRelations(chamberId),
+  ]);
   const state = buildState(settings, doctors, day, own);
 
-  // Subscription enforcement for the public surface: this state is
-  // the default chamber's queue (patient page, homepage, poster).
-  // When that chamber's subscription has run out, the live queue is
-  // no longer served — the pages show the "service off" notice from
-  // the flag instead (see src/lib/subscription.ts).
-  const chamber = await ensureDefaultChamber();
+  // Subscription enforcement for the public surface: when THIS
+  // chamber's subscription has run out, its live queue is no longer
+  // served — the pages show the "service off" notice from the flag
+  // instead (see src/lib/subscription.ts). Other chambers are
+  // unaffected.
   const sub = toChamberSubscription(chamber);
   const subscription = {
     plan: sub.plan,

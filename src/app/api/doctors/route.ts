@@ -25,11 +25,11 @@ export async function POST(request: Request) {
     await assertChamberSubscriptionActive(actor);
     const body = await readJson(request);
     const fields = parseDoctorFields(body, true);
-    await ensureDoctors(); // first-run migration of the legacy profile
     const chamberId =
       actor.kind === "user" && actor.user.role !== "SUPER_ADMIN"
         ? actor.user.chamberId ?? DEFAULT_CHAMBER_ID
         : DEFAULT_CHAMBER_ID;
+    await ensureDoctors(chamberId); // first-run migration of the legacy profile
     const count = await prisma.doctor.count({
       where: { chamberId },
     });
@@ -45,7 +45,9 @@ export async function POST(request: Request) {
         chamberId,
       },
     });
-    return NextResponse.json(await getQueueState(), { status: 201 });
+    return NextResponse.json(await getQueueState(chamberId), {
+      status: 201,
+    });
   } catch (err) {
     return errorResponse(err);
   }

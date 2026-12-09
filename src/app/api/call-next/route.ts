@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { assertDayOpen, getQueueState, getTodayDay, STATUS } from "@/lib/queue";
+import {
+  assertDayOpen,
+  DEFAULT_CHAMBER_ID,
+  getQueueState,
+  getTodayDay,
+  STATUS,
+} from "@/lib/queue";
 import { asString, errorResponse, readJson } from "@/lib/api";
 import {
   assertDoctorInChamber,
@@ -32,7 +38,9 @@ export async function POST(request: Request) {
     if (!doctor) throw new Error("ডাক্তারকে পাওয়া যায়নি।");
     await assertDoctorInChamber(actor, doctorId);
 
-    const day = await getTodayDay();
+    // The queue being advanced is the DOCTOR'S chamber's day (F1).
+    const chamberId = doctor.chamberId ?? DEFAULT_CHAMBER_ID;
+    const day = await getTodayDay(chamberId);
     assertDayOpen(day);
     const now = new Date();
 
@@ -61,7 +69,7 @@ export async function POST(request: Request) {
       }
     });
 
-    return NextResponse.json(await getQueueState());
+    return NextResponse.json(await getQueueState(chamberId));
   } catch (err) {
     return errorResponse(err);
   }

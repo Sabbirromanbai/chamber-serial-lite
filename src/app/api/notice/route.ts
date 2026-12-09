@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getQueueState, getTodayDay } from "@/lib/queue";
+import {
+  DEFAULT_CHAMBER_ID,
+  getQueueState,
+  getTodayDay,
+} from "@/lib/queue";
 import { asInt, asString, errorResponse, readJson } from "@/lib/api";
 import {
   assertDoctorInChamber,
@@ -8,7 +12,10 @@ import {
   QUEUE_WORK_ROLES,
   resolveActor,
 } from "@/lib/session";
-import { assertChamberSubscriptionActive } from "@/lib/subscription";
+import {
+  actorChamberId,
+  assertChamberSubscriptionActive,
+} from "@/lib/subscription";
 
 export const dynamic = "force-dynamic";
 
@@ -34,15 +41,20 @@ export async function POST(request: Request) {
       throw new Error("দেরির সময় ৫–১৮০ মিনিটের মধ্যে হতে হবে।");
     if (!message || message.length > 200)
       throw new Error("ঘোষণার বার্তা লিখুন (সর্বোচ্চ ২০০ অক্ষর)।");
+    // The notice lands on ONE chamber's day (F1): the doctor's
+    // chamber for a doctor notice, the actor's own chamber for a
+    // chamber-wide one.
+    let chamberId = actorChamberId(actor) ?? DEFAULT_CHAMBER_ID;
     if (doctorId) {
       const doctor = await prisma.doctor.findUnique({
         where: { id: doctorId },
       });
       if (!doctor) throw new Error("ডাক্তারকে পাওয়া যায়নি।");
       await assertDoctorInChamber(actor, doctorId);
+      chamberId = doctor.chamberId ?? DEFAULT_CHAMBER_ID;
     }
 
-    const day = await getTodayDay();
+    const day = await getTodayDay(chamberId);
     const existing = await prisma.notice.findFirst({
       where: { dayId: day.id, doctorId },
     });
@@ -56,7 +68,7 @@ export async function POST(request: Request) {
         data: { dayId: day.id, doctorId, delayMinutes, message },
       });
     }
-    return NextResponse.json(await getQueueState());
+    return NextResponse.json(await getQueueState(chamberId));
   } catch (err) {
     return errorResponse(err);
   }
@@ -73,10 +85,18 @@ export async function DELETE(request: Request) {
     await assertChamberSubscriptionActive(actor);
     const doctorId =
       new URL(request.url).searchParams.get("doctorId") || null;
-    if (doctorId) await assertDoctorInChamber(actor, doctorId);
-    const day = await getTodayDay();
+    let chamberId = actorChamberId(actor) ?? DEFAULT_CHAMBER_ID;
+    if (doctorId) {
+      await assertDoctorInChamber(actor, doctorId);
+      const doctor = await prisma.doctor.findUnique({
+        where: { id: doctorId },
+        select: { chamberId: true },
+      });
+      chamberId = doctor?.chamberId ?? DEFAULT_CHAMBER_ID;
+    }
+    const day = await getTodayDay(chamberId);
     await prisma.notice.deleteMany({ where: { dayId: day.id, doctorId } });
-    return NextResponse.json(await getQueueState());
+    return NextResponse.json(await getQueueState(chamberId));
   } catch (err) {
     return errorResponse(err);
   }
