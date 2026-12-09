@@ -17,15 +17,13 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-/// Per-chamber settings — exactly one row per chamber (chamberId is
-/// unique; enforced by a runtime-created index in phase 1 of the
-/// chamber-scoping change and declared in the schema in phase 2 —
-/// see src/lib/queue.ts). The first chamber's row keeps id = 1.
-/// The doctor* profile fields are legacy: they seeded Doctor #1 on
-/// the multi-doctor upgrade (see ensureDoctors in src/lib/queue.ts).
+/// Per-chamber settings — exactly one row per chamber. The first
+/// chamber's row keeps id = 1. The doctor* profile fields are
+/// legacy: they seeded Doctor #1 on the multi-doctor upgrade
+/// (see ensureDoctors in src/lib/queue.ts).
 model Settings {
   id                   Int      @id @default(1)
-  chamberId            String   @default("main")
+  chamberId            String   @unique @default("main")
   doctorName           String
   chamberName          String
   avgMinutesPerPatient Int      @default(10)
@@ -216,16 +214,12 @@ model Verification {
 /// One row per chamber per day. The date is the Asia/Dhaka calendar
 /// date ("2026-12-08"), so each chamber's queue resets itself every
 /// new day while past days stay in the database as history.
-/// Uniqueness is per (chamberId, date): phase 1 of the chamber-scoping
-/// change keeps the legacy platform-wide @unique on `date` in the
-/// schema (so the build's plain `prisma db push` sees no unique diff)
-/// while the app itself creates the (chamberId, date) unique index
-/// and drops the old one at runtime — see src/lib/queue.ts. Phase 2
-/// declares @@unique([chamberId, date]) here once that index exists.
+/// Uniqueness is per (chamberId, date) — two chambers always have
+/// separate days, even on the same date.
 model Day {
   id        String    @id @default(cuid())
   chamberId String    @default("main")
-  date      String    @unique
+  date      String
   isPaused  Boolean   @default(false)
   endedAt   DateTime?
   createdAt DateTime  @default(now())
@@ -234,7 +228,7 @@ model Day {
   patients Patient[]
   notices  Notice[]
 
-  @@index([chamberId, date])
+  @@unique([chamberId, date])
 }
 
 /// A patient in one day's queue.

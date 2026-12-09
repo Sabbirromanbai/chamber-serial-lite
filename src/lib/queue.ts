@@ -77,16 +77,38 @@ function isTransientDbError(err: unknown): boolean {
   );
 }
 
-/** The default chamber row, created from the settings on first run. */
+/**
+ * The default chamber row, created from the settings on first run.
+ * Read-first (F3): the row exists after the first run, so the hot
+ * path is one lookup — the settings read + create below run only
+ * when the chamber is genuinely missing.
+ */
 export async function ensureDefaultChamber(
   knownSettings?: Settings,
 ): Promise<Chamber> {
-  const settings = knownSettings ?? (await getSettings(DEFAULT_CHAMBER_ID));
-  return prisma.chamber.upsert({
+  const existing = await prisma.chamber.findUnique({
     where: { id: DEFAULT_CHAMBER_ID },
-    update: {},
-    create: { id: DEFAULT_CHAMBER_ID, name: settings.chamberName },
   });
+  if (existing) return existing;
+  const settings = knownSettings ?? (await getSettings(DEFAULT_CHAMBER_ID));
+  try {
+    return await prisma.chamber.upsert({
+      where: { id: DEFAULT_CHAMBER_ID },
+      update: {},
+      create: { id: DEFAULT_CHAMBER_ID, name: settings.chamberName },
+    });
+  } catch (err) {
+    // Two first-touch calls racing (the state load runs its ensures
+    // in parallel): the loser gets a unique-violation on id — the
+    // row exists by then, so just read it back.
+    if (isUniqueViolation(err)) {
+      const row = await prisma.chamber.findUnique({
+        where: { id: DEFAULT_CHAMBER_ID },
+      });
+      if (row) return row;
+    }
+    throw err;
+  }
 }
 
 /**
@@ -118,52 +140,16 @@ function isUniqueViolation(err: unknown): boolean {
   );
 }
 
-let chamberScopeIndexesPromise: Promise<void> | null = null;
-
 /**
- * Phase 1 of chamber-scoping the queue layer (A-to-Z test finding
- * F1): the unique rules Settings(chamberId) and Day(chamberId, date)
- * — and dropping the old platform-wide unique index on Day(date) —
- * are applied here at runtime with idempotent raw SQL, because the
+ * History note (F1 chamber-scoping): the unique rules
+ * Settings(chamberId) and Day(chamberId, date) — and dropping the old
+ * platform-wide unique index on Day(date) — were first applied at
+ * runtime by an idempotent raw-SQL helper (phase 1), because the
  * Cloudflare build's plain `prisma db push` refuses schema diffs
- * that add unique constraints (the same pattern Step A's serial
- * index used). The indexes are created under Prisma's own default
- * names, so phase 2 can declare the constraints in the schema with
- * db push as a no-op and remove this helper. Index housekeeping must
- * never break the queue: failures are swallowed and retried by the
- * next isolate.
+ * that add unique constraints. Once those indexes existed under
+ * Prisma's own names, phase 2 declared the constraints in
+ * prisma/schema.prisma (db push a no-op) and the helper was removed.
  */
-export function ensureChamberScopeIndexes(): Promise<void> {
-  if (!chamberScopeIndexesPromise) {
-    chamberScopeIndexesPromise = (async () => {
-      const url = process.env.DATABASE_URL ?? "";
-      if (!url.startsWith("postgres")) return; // local SQLite dev
-      try {
-        await prisma.$executeRawUnsafe(
-          `CREATE UNIQUE INDEX IF NOT EXISTS "Settings_chamberId_key" ON "Settings"("chamberId")`,
-        );
-        await prisma.$executeRawUnsafe(
-          `CREATE UNIQUE INDEX IF NOT EXISTS "Day_chamberId_date_key" ON "Day"("chamberId", "date")`,
-        );
-        // Drop whatever single-column unique index on Day(date) the
-        // pre-tenancy schema created (Prisma's name is
-        // "Day_date_key", but look it up instead of assuming).
-        await prisma.$executeRawUnsafe(
-          `DO $$ DECLARE r record; BEGIN
-             FOR r IN SELECT indexname FROM pg_indexes
-               WHERE tablename = 'Day'
-                 AND indexdef LIKE 'CREATE UNIQUE INDEX%'
-                 AND indexdef LIKE '%(date)'
-             LOOP EXECUTE format('DROP INDEX IF EXISTS %I', r.indexname); END LOOP;
-           END $$;`,
-        );
-      } catch {
-        chamberScopeIndexesPromise = null;
-      }
-    })();
-  }
-  return chamberScopeIndexesPromise;
-}
 
 export const STATUS = {
   WAITING: "WAITING",
@@ -321,26 +307,7 @@ export async function getTodayDay(
   }
 }
 
-/**
- * Today's Day row WITH its patients and notices, for the state feed.
- * A brand-new day has no patients or notices yet, so the create path
- * skips the second query entirely.
- */
-async function getTodayDayWithRelations(
-  chamberId: string,
-): Promise<DayWithRelations> {
-  const date = dhakaToday();
-  const day = await prisma.day.findFirst({
-    where: { chamberId, date },
-    include: {
-      patients: { orderBy: { sortOrder: "asc" } },
-      notices: true,
-    },
-  });
-  if (day) return day;
-  const created = await getTodayDay(chamberId);
-  return { ...created, patients: [], notices: [] };
-}
+
 
 /**
  * One chamber's doctors, in display order. For the DEFAULT chamber
@@ -567,19 +534,34 @@ async function loadQueueState(
     serial: number;
   },
 ): Promise<QueueState> {
-  await ensureChamberScopeIndexes();
-  const settings = await getSettings(chamberId);
-  // F3: the chamber row, the doctor list and today's day (with its
-  // patients + notices) are independent reads — run them in ONE
-  // parallel wave instead of the old chain of ~9 sequential Neon
-  // round trips (each an upsert or a find-then-refetch). Together
-  // with the read-first helpers above, a warm state load is now:
-  // settings lookup → one parallel wave → DTO build.
-  const [chamber, doctors, day] = await Promise.all([
-    ensureChamberRow(chamberId, settings),
-    ensureDoctors(chamberId, settings),
-    getTodayDayWithRelations(chamberId),
-  ]);
+  // F3: EVERY read the state needs is independent — settings, the
+  // chamber row, the doctor list, today's Day row, and the day's
+  // patients + notices (fetched via a relation filter on the day's
+  // chamber + date, so they don't have to wait for the Day row's id)
+  // all run in ONE parallel wave. The pre-fix code chained ~9
+  // sequential Neon round trips (upserts and find-then-refetch
+  // chains), which is what made the feed take 8–10s; a warm load is
+  // now one wave deep.
+  const date = dhakaToday();
+  const [settings, chamber, doctors, dayRow, patients, notices] =
+    await Promise.all([
+      getSettings(chamberId),
+      ensureChamberRow(chamberId),
+      ensureDoctors(chamberId),
+      prisma.day.findFirst({ where: { chamberId, date } }),
+      prisma.patient.findMany({
+        where: { day: { chamberId, date } },
+        orderBy: { sortOrder: "asc" },
+      }),
+      prisma.notice.findMany({
+        where: { day: { chamberId, date } },
+      }),
+    ]);
+  // A brand-new day has no row yet (and therefore no patients or
+  // notices — they hang off the row): create it and start empty.
+  const day: DayWithRelations = dayRow
+    ? { ...dayRow, patients, notices }
+    : { ...(await getTodayDay(chamberId)), patients: [], notices: [] };
   const state = buildState(settings, doctors, day, own);
 
   // Subscription enforcement for the public surface: when THIS
