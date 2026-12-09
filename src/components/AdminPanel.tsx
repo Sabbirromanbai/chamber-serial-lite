@@ -1,22 +1,26 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import useSWR from "swr";
 import { AnimatePresence, motion } from "framer-motion";
 import { bn } from "@/lib/format";
+import { fileToImageDataUrl } from "@/lib/image";
 import { logoutEverywhere } from "@/lib/logout";
 import { findPackage, PACKAGES, PAYMENT_METHODS } from "@/lib/pricing";
 import {
   AlertIcon,
   BellIcon,
   BuildingIcon,
+  CameraIcon,
   CashIcon,
   CheckIcon,
   ClipboardIcon,
+  DoctorFigureIcon,
   IconBadge,
   ListIcon,
   LogoutIcon,
+  SaveIcon,
   ShieldIcon,
   SlidersIcon,
   StethoscopeIcon,
@@ -34,7 +38,9 @@ import {
  *  1. Overview stats — chambers / doctors / accounts / revenue.
  *  2. Payment Claims — Owner-submitted claims to approve or reject.
  *  3. সব Chamber — every chamber with its doctors + subscription.
- *  4. সব Doctor — every doctor with their chamber.
+ *  4. সব Doctor — every doctor with their chamber; the Super Admin
+ *     can edit or delete any chamber's doctors here (member edit,
+ *     added 2026-12-09 on Sabbir's order).
  *  5. লেনদেন (Transactions) — the payment history.
  *  6. Payment Record — record a payment received by hand; the
  *     chamber's subscription extends at once.
@@ -42,7 +48,8 @@ import {
  *     chamber and its Owner account in one form. The Owner then signs
  *     in at /login and creates their own Staff / Doctor accounts.
  *  8. লগইন অ্যাকাউন্ট — every account across chambers; create
- *     Owner / Staff / Doctor accounts for any chamber, or remove them.
+ *     Owner / Staff / Doctor accounts for any chamber, edit their
+ *     name/role, or remove them.
  *
  * The server enforces SUPER_ADMIN on every call (/api/admin/chambers,
  * /api/accounts) — this component only renders the controls.
@@ -63,6 +70,18 @@ interface MeResponse {
   user: MeUser | null;
 }
 
+/** One doctor of a chamber, with the full profile the Admin Panel's
+ *  member edit form needs (same fields as the dashboard form). */
+interface AdminDoctorItem {
+  id: string;
+  name: string;
+  degrees: string | null;
+  specialty: string | null;
+  experience: string | null;
+  photoUrl: string | null;
+  avgMinutesPerPatient: number;
+}
+
 interface ChamberItem {
   id: string;
   name: string;
@@ -71,7 +90,7 @@ interface ChamberItem {
   plan: string;
   subEndsAt: string | null;
   totalPaid: number;
-  doctors: { id: string; name: string }[];
+  doctors: AdminDoctorItem[];
   userCount: number;
   doctorCount: number;
 }
@@ -532,30 +551,62 @@ export default function AdminPanel() {
                       key={c.id}
                       className="rounded-2xl bg-emerald-600/[0.06] px-3.5 py-3 ring-1 ring-emerald-600/10 dark:bg-white/5 dark:ring-white/10"
                     >
+                      {/* Stacked rows (mobile fix, 2026-12-09): the old
+                          single flex row put a shrink-0 plan badge next
+                          to the name/stats column — on a ~360px screen
+                          the badge claimed its full max-content width,
+                          crushed the stats text into a character-wide
+                          column and overlapped it. Now: name row, badge
+                          on its own row, stats in a 3-column grid,
+                          doctor chips below. */}
                       <div className="flex items-center gap-3">
                         <IconBadge tone="gold" size="sm">
                           <BuildingIcon className="h-5 w-5" />
                         </IconBadge>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate font-semibold">
+                        <span className="flex min-w-0 flex-1 items-center gap-2">
+                          <span className="truncate font-semibold">
                             {c.name}
-                            {c.isDefault && (
-                              <span className="ml-2 rounded-full bg-gold-400/25 px-2 py-0.5 text-xs font-bold text-gold-700 ring-1 ring-gold-500/30 dark:text-gold-300">
-                                প্রথম Chamber
-                              </span>
-                            )}
                           </span>
-                          <span className="bn-text block text-xs text-emerald-900/60 dark:text-emerald-100/60">
-                            {bn(c.doctorCount)} জন Doctor • {bn(c.userCount)}টি
-                            লগইন অ্যাকাউন্ট • মোট পরিশোধ ৳{bn(c.totalPaid)}
-                          </span>
+                          {c.isDefault && (
+                            <span className="shrink-0 rounded-full bg-gold-400/25 px-2 py-0.5 text-xs font-bold text-gold-700 ring-1 ring-gold-500/30 dark:text-gold-300">
+                              প্রথম Chamber
+                            </span>
+                          )}
                         </span>
+                      </div>
+                      <div className="mt-2.5">
                         <span
-                          className={`bn-text shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ring-1 ${sub.cls}`}
+                          className={`bn-text inline-block rounded-full px-2.5 py-1 text-xs font-bold ring-1 ${sub.cls}`}
                         >
                           {sub.text}
                         </span>
                       </div>
+                      <dl className="mt-3 grid grid-cols-3 gap-2">
+                        <div className="rounded-xl bg-white/60 px-2 py-2 text-center ring-1 ring-emerald-600/10 dark:bg-white/5 dark:ring-white/10">
+                          <dt className="bn-text text-[0.68rem] font-semibold leading-tight text-emerald-900/55 dark:text-emerald-100/55">
+                            Doctor
+                          </dt>
+                          <dd className="font-num mt-0.5 text-sm font-extrabold">
+                            {bn(c.doctorCount)} জন
+                          </dd>
+                        </div>
+                        <div className="rounded-xl bg-white/60 px-2 py-2 text-center ring-1 ring-emerald-600/10 dark:bg-white/5 dark:ring-white/10">
+                          <dt className="bn-text text-[0.68rem] font-semibold leading-tight text-emerald-900/55 dark:text-emerald-100/55">
+                            লগইন অ্যাকাউন্ট
+                          </dt>
+                          <dd className="font-num mt-0.5 text-sm font-extrabold">
+                            {bn(c.userCount)}টি
+                          </dd>
+                        </div>
+                        <div className="rounded-xl bg-white/60 px-2 py-2 text-center ring-1 ring-emerald-600/10 dark:bg-white/5 dark:ring-white/10">
+                          <dt className="bn-text text-[0.68rem] font-semibold leading-tight text-emerald-900/55 dark:text-emerald-100/55">
+                            মোট পরিশোধ
+                          </dt>
+                          <dd className="font-num mt-0.5 text-sm font-extrabold">
+                            ৳{bn(c.totalPaid)}
+                          </dd>
+                        </div>
+                      </dl>
                       {c.doctors.length > 0 && (
                         <div className="mt-2.5 flex flex-wrap gap-1.5 pl-1">
                           {c.doctors.map((d) => (
@@ -600,24 +651,17 @@ export default function AdminPanel() {
                 এখনো কোনো Doctor যোগ হয়নি।
               </p>
             ) : (
-              <ul className="mt-3.5 max-h-96 space-y-2 overflow-y-auto pr-1">
+              <ul className="mt-3.5 space-y-2">
                 {chambers.flatMap((c) =>
                   c.doctors.map((d) => (
-                    <li
+                    <AdminDoctorRow
                       key={d.id}
-                      className="flex items-center gap-3 rounded-2xl bg-emerald-600/[0.06] px-3.5 py-2.5 ring-1 ring-emerald-600/10 dark:bg-white/5 dark:ring-white/10"
-                    >
-                      <IconBadge tone="gold" size="sm">
-                        <StethoscopeIcon className="h-5 w-5" />
-                      </IconBadge>
-                      <span className="min-w-0 flex-1 truncate font-semibold">
-                        {d.name}
-                      </span>
-                      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white/70 px-2.5 py-1 text-xs font-bold text-emerald-800 ring-1 ring-emerald-600/15 dark:bg-white/10 dark:text-emerald-100">
-                        <BuildingIcon className="h-3.5 w-3.5" />
-                        {c.name}
-                      </span>
-                    </li>
+                      doctor={d}
+                      chamberName={c.name}
+                      notify={notify}
+                      fail={fail}
+                      onChanged={() => void mutateChambers()}
+                    />
                   )),
                 )}
               </ul>
@@ -762,6 +806,327 @@ export default function AdminPanel() {
         )}
       </AnimatePresence>
     </div>
+  );
+}
+
+/* ── One doctor in সব Doctor: profile, edit + delete ─────────────
+ * Member edit for the Super Admin (Sabbir's order, 2026-12-09):
+ * the same profile fields and the same /api/doctors/[id] endpoints
+ * the chamber dashboard uses — the server re-checks the role and
+ * the chamber scope on every call. */
+
+function AdminDoctorPhotoField({
+  value,
+  onChange,
+  fail,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  fail: (message: string) => void;
+}) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [picking, setPicking] = useState(false);
+  const isUpload = value.startsWith("data:");
+
+  async function pick(file: File | undefined) {
+    if (!file) return;
+    setPicking(true);
+    try {
+      onChange(await fileToImageDataUrl(file, 320));
+    } catch (err) {
+      fail(err instanceof Error ? err.message : "ছবি আপলোড করা যায়নি।");
+    } finally {
+      setPicking(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  }
+
+  return (
+    <div>
+      <span className={labelCls}>
+        <CameraIcon />
+        ডাক্তারের ছবি
+      </span>
+      <div className="flex items-center gap-3">
+        {value ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={value}
+            alt="ডাক্তারের ছবি"
+            className="h-14 w-14 shrink-0 rounded-full object-cover ring-2 ring-emerald-500/40"
+          />
+        ) : (
+          <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-emerald-400 via-emerald-600 to-teal-800 ring-2 ring-emerald-500/30">
+            <DoctorFigureIcon className="h-8 w-8" />
+          </span>
+        )}
+        <div className="flex flex-col items-start gap-1.5">
+          <button
+            type="button"
+            disabled={picking}
+            onClick={() => fileRef.current?.click()}
+            className="shadow-glow font-display inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 px-4 py-2 text-sm font-bold text-white ring-1 ring-white/30 transition hover:brightness-110 active:scale-95 disabled:opacity-40"
+          >
+            <CameraIcon className="h-5 w-5" />
+            {picking
+              ? "ছবি তৈরি হচ্ছে…"
+              : value
+                ? "ছবি বদলান"
+                : "ছবি আপলোড করুন"}
+          </button>
+          {value && (
+            <button
+              type="button"
+              onClick={() => onChange("")}
+              className="text-sm font-semibold text-rose-600 underline-offset-2 transition hover:underline dark:text-rose-300"
+            >
+              ছবি সরিয়ে দিন
+            </button>
+          )}
+        </div>
+      </div>
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => void pick(e.target.files?.[0])}
+        aria-label="ফাইল থেকে ডাক্তারের ছবি আপলোড"
+      />
+      <input
+        className={`${inputCls} mt-2.5`}
+        placeholder="অথবা ছবির লিংক (URL) দিন"
+        value={isUpload ? "" : value}
+        onChange={(e) => onChange(e.target.value)}
+        inputMode="url"
+        aria-label="ডাক্তারের ছবির লিংক"
+      />
+      {isUpload && (
+        <p className="bn-text mt-1 text-xs text-emerald-900/55 dark:text-emerald-100/55">
+          ফাইল থেকে ছবি আপলোড করা হয়েছে — সেভ করলেই ছবিটা দেখা যাবে।
+        </p>
+      )}
+    </div>
+  );
+}
+
+function AdminDoctorRow({
+  doctor,
+  chamberName,
+  notify,
+  fail,
+  onChanged,
+}: {
+  doctor: AdminDoctorItem;
+  chamberName: string;
+  notify: (message: string) => void;
+  fail: (message: string) => void;
+  onChanged: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState(doctor.name);
+  const [degrees, setDegrees] = useState(doctor.degrees ?? "");
+  const [specialty, setSpecialty] = useState(doctor.specialty ?? "");
+  const [experience, setExperience] = useState(doctor.experience ?? "");
+  const [photoUrl, setPhotoUrl] = useState(doctor.photoUrl ?? "");
+  const [avg, setAvg] = useState(String(doctor.avgMinutesPerPatient));
+  const [busy, setBusy] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/doctors/${doctor.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          degrees,
+          specialty,
+          experience,
+          photoUrl,
+          avgMinutesPerPatient: Number(avg),
+        }),
+      });
+      const data: unknown = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(
+          (data as { error?: string } | null)?.error ?? "সেভ করা যায়নি।",
+        );
+      }
+      setOpen(false);
+      onChanged();
+      notify("ডাক্তারের প্রোফাইল সেভ হয়েছে।");
+    } catch (err) {
+      fail(err instanceof Error ? err.message : "কাজটি করা যায়নি।");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove() {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/doctors/${doctor.id}`, {
+        method: "DELETE",
+      });
+      const data: unknown = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(
+          (data as { error?: string } | null)?.error ?? "মোছা যায়নি।",
+        );
+      }
+      onChanged();
+      notify("ডাক্তারকে মুছে ফেলা হয়েছে।");
+    } catch (err) {
+      fail(err instanceof Error ? err.message : "কাজটি করা যায়নি।");
+    } finally {
+      setBusy(false);
+      setConfirmingDelete(false);
+    }
+  }
+
+  return (
+    <li className="rounded-2xl bg-emerald-600/[0.06] px-3.5 py-3 ring-1 ring-emerald-600/10 dark:bg-white/5 dark:ring-white/10">
+      <div className="flex items-center gap-3">
+        {doctor.photoUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={doctor.photoUrl}
+            alt=""
+            className="h-10 w-10 shrink-0 rounded-full object-cover ring-2 ring-gold-500/30"
+          />
+        ) : (
+          <IconBadge tone="gold" size="sm">
+            <StethoscopeIcon className="h-5 w-5" />
+          </IconBadge>
+        )}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-semibold">{doctor.name}</span>
+          {doctor.specialty && (
+            <span className="bn-text block truncate text-xs text-emerald-900/60 dark:text-emerald-100/60">
+              {doctor.specialty}
+              {doctor.degrees ? ` • ${doctor.degrees}` : ""}
+            </span>
+          )}
+        </span>
+        <span className="inline-flex max-w-[38%] shrink-0 items-center gap-1.5 rounded-full bg-white/70 px-2.5 py-1 text-xs font-bold text-emerald-800 ring-1 ring-emerald-600/15 dark:bg-white/10 dark:text-emerald-100">
+          <BuildingIcon className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">{chamberName}</span>
+        </span>
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          className={`font-display shrink-0 rounded-full px-3.5 py-1.5 text-sm font-bold ring-1 transition active:scale-95 ${
+            open
+              ? "bg-emerald-600/10 text-emerald-800 ring-emerald-600/25 dark:text-emerald-100"
+              : "shadow-glow bg-gradient-to-r from-emerald-500 to-teal-600 text-white ring-white/30"
+          }`}
+        >
+          {open ? "বন্ধ করুন" : "এডিট"}
+        </button>
+      </div>
+      {open && (
+        <form className="mt-3 space-y-2.5" onSubmit={(e) => void save(e)}>
+          <input
+            className={inputCls}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            required
+            aria-label="ডাক্তারের নাম"
+          />
+          <input
+            className={inputCls}
+            placeholder="ডিগ্রি — যেমন: MBBS, FCPS"
+            value={degrees}
+            onChange={(e) => setDegrees(e.target.value)}
+            aria-label="ডিগ্রি / যোগ্যতা"
+          />
+          <input
+            className={inputCls}
+            placeholder="বিশেষজ্ঞতা — যেমন: মেডিসিন বিশেষজ্ঞ"
+            value={specialty}
+            onChange={(e) => setSpecialty(e.target.value)}
+            aria-label="বিশেষজ্ঞতা"
+          />
+          <input
+            className={inputCls}
+            placeholder="অভিজ্ঞতা — যেমন: ১২ বছরের অভিজ্ঞতা"
+            value={experience}
+            onChange={(e) => setExperience(e.target.value)}
+            aria-label="অভিজ্ঞতা"
+          />
+          <AdminDoctorPhotoField
+            value={photoUrl}
+            onChange={setPhotoUrl}
+            fail={fail}
+          />
+          <div className="flex items-center gap-2">
+            <label className="bn-text shrink-0 text-sm font-semibold">
+              প্রতি রোগী (মিনিট)
+            </label>
+            <input
+              className={`${inputCls} font-num w-24 text-center`}
+              type="number"
+              min={1}
+              max={120}
+              value={avg}
+              onChange={(e) => setAvg(e.target.value)}
+              required
+              aria-label="প্রতি রোগী গড়ে কত মিনিট"
+            />
+          </div>
+          <div className="flex gap-2">
+            <motion.button
+              whileTap={{ scale: 0.97 }}
+              type="submit"
+              disabled={busy}
+              className="shadow-glow font-display inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 py-2 font-bold text-white ring-1 ring-white/30 transition hover:brightness-110 disabled:opacity-40"
+            >
+              <SaveIcon className="h-5 w-5" />
+              {busy ? "সেভ হচ্ছে…" : "সেভ করুন"}
+            </motion.button>
+            {confirmingDelete ? (
+              <>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void remove()}
+                  className="inline-flex items-center gap-1.5 rounded-2xl bg-coral-500 px-3.5 font-semibold text-white transition hover:bg-coral-600 disabled:opacity-40"
+                >
+                  <XIcon className="h-4 w-4" />
+                  সত্যিই মুছুন
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setConfirmingDelete(false)}
+                  className="inline-flex items-center rounded-2xl border border-emerald-600/40 px-3.5 font-semibold text-emerald-700 transition hover:bg-emerald-600 hover:text-white disabled:opacity-40 dark:text-emerald-200"
+                >
+                  না
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setConfirmingDelete(true)}
+                className="inline-flex items-center gap-1.5 rounded-2xl border border-coral-500/50 px-3.5 font-semibold text-coral-600 transition hover:bg-coral-500 hover:text-white disabled:opacity-40 dark:text-coral-400"
+              >
+                <XIcon className="h-4 w-4" />
+                মুছুন
+              </button>
+            )}
+          </div>
+          <p className="bn-text text-xs text-emerald-900/55 dark:text-emerald-100/55">
+            Chamber-এর একমাত্র Doctor হলে, বা আজ তার রোগী থাকলে মোছা
+            যাবে না — server নিজে আটকে দেবে।
+          </p>
+        </form>
+      )}
+    </li>
   );
 }
 
@@ -935,11 +1300,72 @@ function AccountsSection({
   const [doctorId, setDoctorId] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  // Member edit (2026-12-09): name + role of an existing account.
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editRole, setEditRole] = useState("STAFF");
+  const [editChamberId, setEditChamberId] = useState("");
+  const [editDoctorId, setEditDoctorId] = useState("");
 
   const effectiveChamberId =
     chamberId || chambers[0]?.id || "main";
   const doctorOptions =
     chambers.find((c) => c.id === effectiveChamberId)?.doctors ?? [];
+
+  /** True when this Owner is the chamber's ONLY Owner account —
+   *  the delete confirm must warn about it (Sabbir's rule). */
+  function isLastOwner(a: AccountItem): boolean {
+    return (
+      a.role === "OWNER" &&
+      accounts.filter(
+        (x) => x.role === "OWNER" && x.chamberId === a.chamberId,
+      ).length <= 1
+    );
+  }
+
+  function startEdit(a: AccountItem) {
+    setEditingId(a.id);
+    setEditName(a.name);
+    setEditRole(a.role);
+    setEditChamberId(a.chamberId ?? "");
+    setEditDoctorId(a.doctorId ?? "");
+    setConfirmingId(null);
+  }
+
+  async function saveEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingId) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/accounts", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: editingId,
+          name: editName,
+          role: editRole,
+          chamberId:
+            editRole === "SUPER_ADMIN"
+              ? undefined
+              : editChamberId || undefined,
+          doctorId: editRole === "DOCTOR" ? editDoctorId : undefined,
+        }),
+      });
+      const data: unknown = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(
+          (data as { error?: string } | null)?.error ?? "সেভ করা যায়নি।",
+        );
+      }
+      setEditingId(null);
+      onChanged();
+      notify("অ্যাকাউন্ট আপডেট হয়েছে।");
+    } catch (err) {
+      fail(err instanceof Error ? err.message : "কাজটি করা যায়নি।");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
@@ -1018,12 +1444,20 @@ function AccountsSection({
       </div>
 
       {accounts.length > 0 && (
-        <ul className="mt-3.5 max-h-96 space-y-2 overflow-y-auto pr-1">
-          {accounts.map((a) => (
+        <ul className="mt-3.5 space-y-2">
+          {accounts.map((a) => {
+            const editingThis = editingId === a.id;
+            const editChamberEffective =
+              editChamberId || a.chamberId || chambers[0]?.id || "main";
+            const editDoctorOptions =
+              chambers.find((c) => c.id === editChamberEffective)
+                ?.doctors ?? [];
+            return (
             <li
               key={a.id}
-              className="flex items-center gap-2 rounded-2xl bg-emerald-600/[0.06] px-3.5 py-2.5 ring-1 ring-emerald-600/10 dark:bg-white/5 dark:ring-white/10"
+              className="rounded-2xl bg-emerald-600/[0.06] px-3.5 py-2.5 ring-1 ring-emerald-600/10 dark:bg-white/5 dark:ring-white/10"
             >
+              <div className="flex items-center gap-2">
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-semibold">
                   {a.name}
@@ -1040,6 +1474,17 @@ function AccountsSection({
               <span className="shrink-0 rounded-full bg-emerald-600/10 px-2.5 py-1 text-xs font-bold text-emerald-700 ring-1 ring-emerald-600/15 dark:text-emerald-200">
                 {ROLE_LABELS[a.role] ?? a.role}
               </span>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  editingThis ? setEditingId(null) : startEdit(a)
+                }
+                aria-expanded={editingThis}
+                className="font-display shrink-0 rounded-full bg-emerald-600/10 px-3 py-1.5 text-xs font-bold text-emerald-800 ring-1 ring-emerald-600/25 transition active:scale-95 disabled:opacity-40 dark:text-emerald-100"
+              >
+                {editingThis ? "বন্ধ করুন" : "এডিট"}
+              </button>
               {a.id !== selfId &&
                 (confirmingId === a.id ? (
                   <>
@@ -1072,8 +1517,126 @@ function AccountsSection({
                     <XIcon className="h-4 w-4" />
                   </button>
                 ))}
+              </div>
+              {confirmingId === a.id && isLastOwner(a) && (
+                <p className="bn-text mt-2 flex items-start gap-1.5 rounded-xl bg-coral-500/10 px-3 py-2 text-xs font-semibold text-coral-700 ring-1 ring-coral-500/25 dark:text-coral-300">
+                  <AlertIcon className="mt-0.5 h-4 w-4 shrink-0" />
+                  সতর্কতা: ইনি এই Chamber-এর একমাত্র Owner। এই
+                  অ্যাকাউন্ট মুছলে Chamber-টির কোনো Owner থাকবে না —
+                  Owner ছাড়া Chamber চালানো যাবে না।
+                </p>
+              )}
+              {editingThis && (
+                <form
+                  className="mt-3 space-y-2.5 border-t border-emerald-600/10 pt-3 dark:border-white/10"
+                  onSubmit={(e) => void saveEdit(e)}
+                >
+                  <div>
+                    <label className={labelCls}>
+                      <UserPlusIcon />
+                      নাম
+                    </label>
+                    <input
+                      className={inputCls}
+                      value={editName}
+                      onChange={(e) => setEditName(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className={labelCls}>
+                        <UsersIcon />
+                        ভূমিকা (Role)
+                      </label>
+                      <select
+                        className={inputCls}
+                        value={editRole}
+                        disabled={a.id === selfId}
+                        onChange={(e) => {
+                          setEditRole(e.target.value);
+                          setEditDoctorId("");
+                        }}
+                      >
+                        <option value="OWNER">Owner (মালিক)</option>
+                        <option value="STAFF">Staff (রিসেপশন)</option>
+                        <option value="DOCTOR">Doctor (ডাক্তার)</option>
+                        <option value="SUPER_ADMIN">Super Admin</option>
+                      </select>
+                      {a.id === selfId && (
+                        <p className="bn-text mt-1 text-xs text-emerald-900/55 dark:text-emerald-100/55">
+                          নিজের ভূমিকা নিজে বদলানো যায় না।
+                        </p>
+                      )}
+                    </div>
+                    {editRole !== "SUPER_ADMIN" && (
+                      <div>
+                        <label className={labelCls}>
+                          <BuildingIcon />
+                          কোন Chamber-এর?
+                        </label>
+                        <select
+                          className={inputCls}
+                          value={editChamberEffective}
+                          onChange={(e) => {
+                            setEditChamberId(e.target.value);
+                            setEditDoctorId("");
+                          }}
+                        >
+                          {chambers.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                  {editRole === "DOCTOR" && (
+                    <div>
+                      <label className={labelCls}>
+                        <StethoscopeIcon />
+                        কোন ডাক্তারের অ্যাকাউন্ট?
+                      </label>
+                      <select
+                        className={inputCls}
+                        value={editDoctorId}
+                        onChange={(e) => setEditDoctorId(e.target.value)}
+                        required
+                      >
+                        <option value="">— ডাক্তার বেছে নিন —</option>
+                        {editDoctorOptions.map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <div className="flex gap-2">
+                    <motion.button
+                      whileTap={{ scale: 0.97 }}
+                      type="submit"
+                      disabled={busy}
+                      className="shadow-glow font-display inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 py-2 font-bold text-white ring-1 ring-white/30 transition hover:brightness-110 disabled:opacity-40"
+                    >
+                      <SaveIcon className="h-5 w-5" />
+                      {busy ? "সেভ হচ্ছে…" : "সেভ করুন"}
+                    </motion.button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setEditingId(null)}
+                      className="inline-flex items-center rounded-2xl border border-emerald-600/40 px-3.5 font-semibold text-emerald-700 transition hover:bg-emerald-600 hover:text-white disabled:opacity-40 dark:text-emerald-200"
+                    >
+                      বাতিল
+                    </button>
+                  </div>
+                </form>
+              )}
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
 

@@ -41,7 +41,15 @@ export async function GET(request: Request) {
       orderBy: { createdAt: "asc" },
       include: {
         doctors: {
-          select: { id: true, name: true },
+          select: {
+            id: true,
+            name: true,
+            degrees: true,
+            specialty: true,
+            experience: true,
+            photoUrl: true,
+            avgMinutesPerPatient: true,
+          },
           orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
         },
         payments: { select: { amount: true } },

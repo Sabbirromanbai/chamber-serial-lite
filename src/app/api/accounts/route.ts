@@ -156,6 +156,141 @@ export async function POST(request: Request) {
   }
 }
 
+/**
+ * Edit one account's display name and role (Admin Panel member edit,
+ * added 2026-12-09 on Sabbir's order). Chamber/doctor links follow
+ * the role: SUPER_ADMIN belongs to no chamber; DOCTOR must link to a
+ * doctor of the account's chamber. Guards mirror create/delete: an
+ * OWNER may only touch STAFF/DOCTOR accounts of their own chamber,
+ * nobody can change their own role, and the last SUPER_ADMIN can
+ * never be demoted (same spirit as the delete guard).
+ */
+export async function PATCH(request: Request) {
+  try {
+    if (!isBetterAuthEnabled()) {
+      throw new HttpError(404, "লগইন সিস্টেম এখনো চালু হয়নি।");
+    }
+    const actor = await resolveActor(request);
+    assertRole(actor, CHAMBER_MANAGE_ROLES);
+    await assertChamberSubscriptionActive(actor);
+
+    const body = await readJson(request);
+    const id = asString(body.id);
+    const target = await prisma.user.findUnique({ where: { id } });
+    if (!target) throw new HttpError(404, "অ্যাকাউন্টটি পাওয়া যায়নি।");
+
+    const name = asString(body.name);
+    if (!name || name.length > 80) {
+      throw new HttpError(400, "নাম ঠিক করে লিখুন।");
+    }
+    const roleRaw = asString(body.role);
+    const role: Role = (ROLES as readonly string[]).includes(roleRaw)
+      ? (roleRaw as Role)
+      : (target.role as Role);
+
+    let chamberId: string | null = target.chamberId;
+    let doctorId: string | null = target.doctorId;
+
+    if (actor.kind === "user") {
+      if (actor.user.id === target.id && role !== target.role) {
+        throw new HttpError(400, "নিজের ভূমিকা নিজে বদলানো যাবে না।");
+      }
+      if (actor.user.role !== "SUPER_ADMIN") {
+        // OWNER: own chamber's STAFF/DOCTOR accounts only, and the
+        // new role must stay STAFF/DOCTOR too.
+        if (target.chamberId !== actor.user.chamberId) {
+          throw new HttpError(403, "এই অ্যাকাউন্ট আপনার চেম্বারের নয়।");
+        }
+        if (target.role === "SUPER_ADMIN" || target.role === "OWNER") {
+          throw new HttpError(
+            403,
+            "Owner শুধু Staff আর Doctor অ্যাকাউন্ট বদলাতে পারবেন।",
+          );
+        }
+        if (role === "SUPER_ADMIN" || role === "OWNER") {
+          throw new HttpError(
+            403,
+            "Owner শুধু Staff আর Doctor ভূমিকা দিতে পারবেন।",
+          );
+        }
+        chamberId = actor.user.chamberId ?? DEFAULT_CHAMBER_ID;
+      }
+    }
+
+    if (target.role === "SUPER_ADMIN" && role !== "SUPER_ADMIN") {
+      const admins = await prisma.user.count({
+        where: { role: "SUPER_ADMIN" },
+      });
+      if (admins <= 1) {
+        throw new HttpError(
+          400,
+          "একমাত্র Super Admin-এর ভূমিকা বদলানো যাবে না।",
+        );
+      }
+    }
+
+    if (role === "SUPER_ADMIN") {
+      chamberId = null;
+      doctorId = null;
+    } else {
+      if (actor.kind === "user" && actor.user.role === "SUPER_ADMIN") {
+        const bodyChamber = asString(body.chamberId);
+        if (bodyChamber) chamberId = bodyChamber;
+      }
+      if (!chamberId) chamberId = DEFAULT_CHAMBER_ID;
+      const chamber = await prisma.chamber.findUnique({
+        where: { id: chamberId },
+        select: { id: true },
+      });
+      if (!chamber) throw new HttpError(404, "Chamber পাওয়া যায়নি।");
+
+      if (role === "DOCTOR") {
+        const wanted =
+          asString(body.doctorId) ||
+          (target.role === "DOCTOR" &&
+          (target.chamberId ?? DEFAULT_CHAMBER_ID) === chamberId
+            ? target.doctorId
+            : null);
+        if (!wanted) {
+          throw new HttpError(
+            400,
+            "ডাক্তার অ্যাকাউন্টের জন্য ডাক্তার বেছে নিন।",
+          );
+        }
+        const doctor = await prisma.doctor.findUnique({
+          where: { id: wanted },
+          select: { chamberId: true },
+        });
+        if (!doctor) throw new HttpError(404, "ডাক্তারকে পাওয়া যায়নি।");
+        if ((doctor.chamberId ?? DEFAULT_CHAMBER_ID) !== chamberId) {
+          throw new HttpError(403, "এই ডাক্তার এই চেম্বারের নন।");
+        }
+        const linked = await prisma.user.findUnique({
+          where: { doctorId: wanted },
+          select: { id: true },
+        });
+        if (linked && linked.id !== target.id) {
+          throw new HttpError(
+            400,
+            "এই ডাক্তারের জন্য আগেই একটি অ্যাকাউন্ট আছে।",
+          );
+        }
+        doctorId = wanted;
+      } else {
+        doctorId = null;
+      }
+    }
+
+    const updated = await prisma.user.update({
+      where: { id: target.id },
+      data: { name, role, chamberId, doctorId },
+    });
+    return NextResponse.json({ ok: true, account: toDTO(updated) });
+  } catch (err) {
+    return errorResponse(err);
+  }
+}
+
 export async function DELETE(request: Request) {
   try {
     if (!isBetterAuthEnabled()) {
