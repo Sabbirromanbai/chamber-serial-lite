@@ -34,10 +34,10 @@ import {
  * Copy is the owner-approved landing copy (product intro, features,
  * how it works, locked pricing, FAQ, demo request). The only live part
  * is the "এখন লাইভ" strip, which reads the real queue state from
- * /api/state and links into the patient page. Chamber users enter via
- * the লগইন button (/login); the Super Admin door (/admin/login) is
- * unlisted — no public link to it (owner's decision, 2026-12-08).
- * Patients never log in.
+ * /api/state and links into the patient page. Everyone signs in via
+ * the one লগইন button (/login) — after sign-in the account's role
+ * decides the destination, and no admin wording appears anywhere
+ * public (owner's decision, 2026-12-09). Patients never log in.
  */
 
 const container = {

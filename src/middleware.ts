@@ -11,10 +11,11 @@ import {
 } from "@/lib/legacy-auth";
 
 /**
- * Login gate for the dashboard, the QR poster, the admin panel (via
- * its own /admin/login door) and every MUTATING API route. The
- * landing page, patient page and the read-only state API stay public,
- * always.
+ * Login gate for the dashboard, the QR poster, the admin panel and
+ * every MUTATING API route. There is exactly ONE login page (/login)
+ * for everyone — after sign-in the account's role decides whether
+ * the visitor lands on /admin or /dashboard. The landing page,
+ * patient page and the read-only state API stay public, always.
  *
  * Modes (see auth-config.ts):
  *  - Better Auth mode: an optimistic session-cookie check here (fast,
@@ -55,20 +56,19 @@ function loginRedirect(request: NextRequest, pathname: string) {
   return NextResponse.redirect(loginUrl);
 }
 
-/** The admin panel has its OWN door: /admin/login, never /login. */
-function adminLoginRedirect(request: NextRequest, pathname: string) {
-  const loginUrl = new URL("/admin/login", request.url);
-  loginUrl.searchParams.set("next", pathname);
-  return NextResponse.redirect(loginUrl);
-}
-
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  // The old separate admin door is gone (owner's rule, 2026-12-09):
+  // /admin/login now simply leads to the one login page there is.
+  if (pathname === "/admin/login") {
+    return NextResponse.redirect(new URL("/login", request.url));
+  }
+
   const isPageGate =
     pathname.startsWith("/dashboard") || pathname.startsWith("/poster");
   const isAdminPage =
     pathname === "/admin" || pathname.startsWith("/admin/");
-  const isAdminLogin = pathname === "/admin/login";
   const isApiGate =
     pathname.startsWith("/api/") &&
     !pathname.startsWith("/api/auth/") &&
@@ -79,19 +79,21 @@ export async function middleware(request: NextRequest) {
   if (isBetterAuthEnabled()) {
     const sessionCookie = getSessionCookie(request);
 
-    // The login pages are NEVER auto-redirected, even with a live
-    // session cookie: each login page shows who is signed in and
-    // offers "continue" or "log out and use another account", so a
+    // The login page is NEVER auto-redirected, even with a live
+    // session cookie: it shows who is signed in and offers
+    // "continue" or "log out and use another account", so a
     // signed-in user can always switch accounts (e.g. the owner
     // testing a staff login on the same phone).
-    if (pathname === "/login" || isAdminLogin) {
+    if (pathname === "/login") {
       return NextResponse.next();
     }
     if (isAdminPage) {
       // Optimistic cookie check only — AdminPanel + the admin APIs
-      // verify the real SUPER_ADMIN role on the server.
+      // verify the real SUPER_ADMIN role on the server. Signed-out
+      // visitors go to the ONE login page; after sign-in a Super
+      // Admin account is routed back here by role.
       if (sessionCookie) return NextResponse.next();
-      return adminLoginRedirect(request, pathname);
+      return loginRedirect(request, pathname);
     }
     if (isPageGate) {
       if (sessionCookie) return NextResponse.next();
@@ -117,11 +119,6 @@ export async function middleware(request: NextRequest) {
       // Same rule as Better Auth mode: never auto-redirect away
       // from the login page; the form simply signs in again.
       return NextResponse.next();
-    }
-    if (isAdminLogin) {
-      // No user accounts exist in legacy mode — the admin door leads
-      // to the one login there is.
-      return NextResponse.redirect(new URL("/login", request.url));
     }
     if (isAdminPage || isPageGate) {
       if (authed) return NextResponse.next();

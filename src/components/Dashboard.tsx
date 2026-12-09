@@ -217,8 +217,17 @@ function DoctorPhotoField({
   );
 }
 
-/** The dashboard's sections — one open at a time, never a long mess. */
-type DashView = "queue" | "add" | "notice" | "doctors" | "settings" | "accounts";
+/** The dashboard's sections — one open at a time, never a long mess.
+ *  Billing is its OWN section (owner's rule, 2026-12-09) — it must
+ *  not hide inside Settings. */
+type DashView =
+  | "queue"
+  | "add"
+  | "notice"
+  | "doctors"
+  | "settings"
+  | "billing"
+  | "accounts";
 
 /** Little chevron for the custom-styled <select> boxes. */
 function SelectChevron() {
@@ -558,6 +567,11 @@ export default function Dashboard() {
             key: "settings" as DashView,
             label: "সেটিংস",
             icon: <SlidersIcon className="h-6 w-6" />,
+          },
+          {
+            key: "billing" as DashView,
+            label: "বিলিং",
+            icon: <CashIcon className="h-6 w-6" />,
           },
         ]
       : []),
@@ -1494,7 +1508,6 @@ export default function Dashboard() {
 
             {activeView === "settings" && canManage && (
               <>
-                <BillingSection />
                 <section className={`${cardCls} mt-4`}>
                   <div className="flex items-center gap-3">
                     <IconBadge tone="emerald" size="sm">
@@ -1643,6 +1656,9 @@ export default function Dashboard() {
                 </a>
               </>
             )}
+
+            {/* Billing — its own section, NOT part of Settings. */}
+            {activeView === "billing" && canManage && <BillingSection />}
 
             {activeView === "accounts" && canManage && me?.authConfigured && (
               <div className="mt-4">

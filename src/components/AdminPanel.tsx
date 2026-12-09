@@ -24,13 +24,20 @@ import {
 } from "./icons";
 
 /**
- * The Super Admin panel (/admin) — deliberately SIMPLE, one screen:
+ * The Super Admin panel (/admin) — deliberately SIMPLE, one screen,
+ * in one fixed top-to-bottom order (tidied 2026-12-09):
  *
- *  1. সব Chamber — every chamber with its doctor/account counts.
- *  2. নতুন Chamber + Owner — the "access দেওয়া" step: create a
+ *  1. Overview stats — chambers / doctors / accounts / revenue.
+ *  2. Payment Claims — Owner-submitted claims to approve or reject.
+ *  3. সব Chamber — every chamber with its doctors + subscription.
+ *  4. সব Doctor — every doctor with their chamber.
+ *  5. লেনদেন (Transactions) — the payment history.
+ *  6. Payment Record — record a payment received by hand; the
+ *     chamber's subscription extends at once.
+ *  7. নতুন Chamber + Owner — the "access দেওয়া" step: create a
  *     chamber and its Owner account in one form. The Owner then signs
  *     in at /login and creates their own Staff / Doctor accounts.
- *  3. লগইন অ্যাকাউন্ট — every account across chambers; create
+ *  8. লগইন অ্যাকাউন্ট — every account across chambers; create
  *     Owner / Staff / Doctor accounts for any chamber, or remove them.
  *
  * The server enforces SUPER_ADMIN on every call (/api/admin/chambers,
@@ -213,10 +220,10 @@ export default function AdminPanel() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Signed out in Better Auth mode → the admin door.
+  // Signed out in Better Auth mode → the one login page.
   useEffect(() => {
     if (me?.authConfigured && !me.user) {
-      window.location.href = "/admin/login?next=/admin";
+      window.location.href = "/login?next=/admin";
     }
   }, [me]);
 
@@ -230,7 +237,7 @@ export default function AdminPanel() {
   async function logout() {
     // Both sign-out paths, always — see Dashboard's logout.
     await logoutEverywhere();
-    window.location.href = "/admin/login";
+    window.location.href = "/login";
   }
 
   const chambers = chambersData?.chambers ?? [];
@@ -384,11 +391,23 @@ export default function AdminPanel() {
             ))}
           </div>
 
-          {/* ── 1 · All chambers ─────────────────────────── */}
+          {/* ── Payment claims (Owner পাঠানো) ────────────── */}
+          <PaymentClaimsSection
+            claims={claimsData?.claims ?? []}
+            notify={notify}
+            fail={fail}
+            onChanged={() => {
+              void mutateClaims();
+              void mutatePayments();
+              void mutateChambers();
+            }}
+          />
+
+          {/* ── All chambers ─────────────────────────────── */}
           <motion.section
             initial={{ opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
-            className={`${cardCls} mt-5`}
+            className={`${cardCls} mt-4`}
           >
             <div className="flex items-center gap-3">
               <IconBadge tone="emerald" size="sm">
@@ -477,7 +496,7 @@ export default function AdminPanel() {
                 এখনো কোনো Doctor যোগ হয়নি।
               </p>
             ) : (
-              <ul className="mt-3.5 space-y-2">
+              <ul className="mt-3.5 max-h-96 space-y-2 overflow-y-auto pr-1">
                 {chambers.flatMap((c) =>
                   c.doctors.map((d) => (
                     <li
@@ -501,22 +520,12 @@ export default function AdminPanel() {
             )}
           </motion.section>
 
-          {/* ── Payment claims (Owner পাঠানো) ────────────── */}
-          <PaymentClaimsSection
-            claims={claimsData?.claims ?? []}
-            notify={notify}
-            fail={fail}
-            onChanged={() => {
-              void mutateClaims();
-              void mutatePayments();
-              void mutateChambers();
-            }}
-          />
+          {/* ── Transactions (history) ───────────────────── */}
+          <TransactionsSection payments={paymentsData?.payments ?? []} />
 
-          {/* ── Transactions ─────────────────────────────── */}
-          <TransactionsSection
+          {/* ── Record a payment by hand ─────────────────── */}
+          <RecordPaymentSection
             chambers={chambers}
-            payments={paymentsData?.payments ?? []}
             notify={notify}
             fail={fail}
             onChanged={() => {
@@ -525,7 +534,7 @@ export default function AdminPanel() {
             }}
           />
 
-          {/* ── 2 · New chamber + owner (access দেওয়া) ──── */}
+          {/* ── New chamber + owner (access দেওয়া) ──────── */}
           {me.authConfigured && (
             <CreateChamberForm
               notify={notify}
@@ -537,7 +546,7 @@ export default function AdminPanel() {
             />
           )}
 
-          {/* ── 3 · Accounts ─────────────────────────────── */}
+          {/* ── Accounts ─────────────────────────────────── */}
           {me.authConfigured && (
             <AccountsSection
               accounts={accounts}
@@ -839,7 +848,7 @@ function AccountsSection({
       </div>
 
       {accounts.length > 0 && (
-        <ul className="mt-3.5 space-y-2">
+        <ul className="mt-3.5 max-h-96 space-y-2 overflow-y-auto pr-1">
           {accounts.map((a) => (
             <li
               key={a.id}
@@ -1018,15 +1027,15 @@ function AccountsSection({
 
 /* ── Transactions: record a payment + recent history ─────────── */
 
-function TransactionsSection({
+/* ── Record a payment received by hand ─────────────────────── */
+
+function RecordPaymentSection({
   chambers,
-  payments,
   notify,
   fail,
   onChanged,
 }: {
   chambers: ChamberItem[];
-  payments: PaymentItem[];
   notify: (message: string) => void;
   fail: (message: string) => void;
   onChanged: () => void;
@@ -1093,14 +1102,11 @@ function TransactionsSection({
         <IconBadge tone="gold" size="sm">
           <CashIcon className="h-5 w-5" />
         </IconBadge>
-        <h2 className="font-display text-lg font-bold">লেনদেন (Transactions)</h2>
-        <span className="font-num ml-auto rounded-full bg-emerald-600/10 px-2.5 py-1 text-sm font-extrabold text-emerald-700 ring-1 ring-emerald-600/15 dark:text-emerald-200">
-          {bn(payments.length)}টি
-        </span>
+        <h2 className="font-display text-lg font-bold">Payment Record</h2>
       </div>
       <p className="bn-text mt-2 text-sm text-emerald-900/60 dark:text-emerald-100/60">
-        Chamber টাকা দিলে এখানে record করুন — সাথে সাথে ওই Chamber-এর
-        সাবস্ক্রিপশনের মেয়াদ প্যাকেজ অনুযায়ী বেড়ে যাবে।
+        Chamber হাতে টাকা দিলে এখানে record করুন — সাথে সাথে ওই
+        Chamber-এর সাবস্ক্রিপশনের মেয়াদ প্যাকেজ অনুযায়ী বেড়ে যাবে।
       </p>
       <form className="mt-4 space-y-3" onSubmit={(e) => void record(e)}>
         <div className="grid gap-3 sm:grid-cols-2">
@@ -1197,9 +1203,35 @@ function TransactionsSection({
           {busy ? "Record হচ্ছে…" : "Payment Record করুন"}
         </motion.button>
       </form>
+    </motion.section>
+  );
+}
 
-      {payments.length > 0 && (
-        <ul className="mt-4 space-y-2 border-t border-dashed border-emerald-900/10 pt-3.5 dark:border-white/10">
+/* ── Transactions: the payment history ─────────────────────── */
+
+function TransactionsSection({ payments }: { payments: PaymentItem[] }) {
+  return (
+    <motion.section
+      initial={{ opacity: 0, y: 18 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: 0.05 }}
+      className={`${cardCls} mt-4`}
+    >
+      <div className="flex items-center gap-3">
+        <IconBadge tone="gold" size="sm">
+          <ClipboardIcon className="h-5 w-5" />
+        </IconBadge>
+        <h2 className="font-display text-lg font-bold">লেনদেন (Transactions)</h2>
+        <span className="font-num ml-auto rounded-full bg-emerald-600/10 px-2.5 py-1 text-sm font-extrabold text-emerald-700 ring-1 ring-emerald-600/15 dark:text-emerald-200">
+          {bn(payments.length)}টি
+        </span>
+      </div>
+      {payments.length === 0 ? (
+        <p className="bn-text mt-3 text-sm text-emerald-900/60 dark:text-emerald-100/60">
+          এখনো কোনো payment record হয়নি।
+        </p>
+      ) : (
+        <ul className="mt-3.5 max-h-96 space-y-2 overflow-y-auto pr-1">
           {payments.map((p) => (
             <li
               key={p.id}
@@ -1376,7 +1408,7 @@ function PaymentClaimsSection({
       )}
 
       {decided.length > 0 && (
-        <ul className="mt-4 space-y-2 border-t border-dashed border-emerald-900/10 pt-3.5 dark:border-white/10">
+        <ul className="mt-4 max-h-96 space-y-2 overflow-y-auto border-t border-dashed border-emerald-900/10 pr-1 pt-3.5 dark:border-white/10">
           {decided.map((c) => {
             const badge = CLAIM_BADGES[c.status] ?? CLAIM_BADGES.PENDING;
             return (

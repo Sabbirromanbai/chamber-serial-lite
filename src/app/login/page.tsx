@@ -6,7 +6,6 @@ import { motion } from "framer-motion";
 import {
   AlertIcon,
   LogoutIcon,
-  ShieldIcon,
   SlidersIcon,
   StethoscopeIcon,
 } from "@/components/icons";
@@ -19,13 +18,6 @@ const inputCls =
 type Mode = "loading" | "better-auth" | "legacy" | "open";
 
 type CurrentUser = { name?: string; email?: string; role?: string } | null;
-
-const ROLE_LABEL: Record<string, string> = {
-  SUPER_ADMIN: "Super Admin",
-  OWNER: "Owner",
-  STAFF: "Staff",
-  DOCTOR: "Doctor",
-};
 
 export default function LoginPage() {
   const [mode, setMode] = useState<Mode>("loading");
@@ -154,11 +146,11 @@ export default function LoginPage() {
             </span>
           </div>
           <h1 className="font-display mt-5 text-3xl font-extrabold">
-            চেম্বার লগইন
+            লগইন
           </h1>
           <p className="bn-text mt-1.5 text-sm text-emerald-900/60 dark:text-emerald-100/60">
-            Chamber-এর Owner, Staff আর Doctor-দের জন্য। রোগীদের কোনো
-            লগইন লাগে না।
+            আপনার অ্যাকাউন্টের ইমেইল আর পাসওয়ার্ড দিয়ে লগইন করুন।
+            রোগীদের কোনো লগইন লাগে না।
           </p>
         </div>
 
@@ -169,9 +161,6 @@ export default function LoginPage() {
             </p>
             <p className="bn-text mt-1 text-sm text-emerald-900/60 dark:text-emerald-100/60">
               {currentUser.name || currentUser.email}
-              {currentUser.role
-                ? ` — ${ROLE_LABEL[currentUser.role] ?? currentUser.role}`
-                : ""}
             </p>
             <button
               type="button"
@@ -179,9 +168,7 @@ export default function LoginPage() {
               className="shadow-glow font-display mt-4 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 py-3 text-lg font-bold text-white ring-1 ring-white/30 transition hover:brightness-110"
             >
               <StethoscopeIcon className="h-5 w-5" />
-              {currentUser.role === "SUPER_ADMIN"
-                ? "Admin Panel-এ যান"
-                : "ড্যাশবোর্ডে যান"}
+              এগিয়ে যান
             </button>
             <button
               type="button"
@@ -294,27 +281,6 @@ export default function LoginPage() {
           </form>
         )}
 
-        {/* Separate admin door — deliberately distinct from the
-            chamber login above so nobody lands in the wrong place. */}
-        <Link href="/admin/login" className="group mt-4 block">
-          <span className="flex items-center gap-3 rounded-[1.75rem] border border-gold-500/30 bg-gradient-to-r from-gold-400/15 to-gold-500/5 px-5 py-4 shadow-card backdrop-blur transition group-hover:border-gold-500/60 dark:from-gold-400/10 dark:to-transparent">
-            <span className="shadow-badge flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-gold-300 to-gold-500 ring-1 ring-white/40">
-              <ShieldIcon className="h-6 w-6" />
-            </span>
-            <span className="min-w-0">
-              <span className="font-display block font-extrabold text-gold-700 dark:text-gold-300">
-                Admin লগইন
-              </span>
-              <span className="bn-text block text-sm text-emerald-900/60 dark:text-emerald-100/60">
-                শুধুমাত্র Super Admin-এর জন্য — platform management।
-              </span>
-            </span>
-            <span className="font-num ml-auto shrink-0 text-xl text-gold-600 transition group-hover:translate-x-1 dark:text-gold-300">
-              →
-            </span>
-          </span>
-        </Link>
-
         {setupNeeded && (
           <p className="bn-text mt-4 text-center text-sm font-semibold">
             এখনো কোনো অ্যাকাউন্ট তৈরি হয়নি —{" "}
@@ -322,7 +288,7 @@ export default function LoginPage() {
               href="/setup"
               className="text-emerald-700 underline underline-offset-4 dark:text-emerald-300"
             >
-              প্রথম অ্যাকাউন্ট (Super Admin) তৈরি করুন
+              প্রথম অ্যাকাউন্ট তৈরি করুন
             </Link>
           </p>
         )}
