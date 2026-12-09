@@ -9,11 +9,13 @@ import { logoutEverywhere } from "@/lib/logout";
 import { findPackage, PACKAGES, PAYMENT_METHODS } from "@/lib/pricing";
 import {
   AlertIcon,
+  BellIcon,
   BuildingIcon,
   CashIcon,
   CheckIcon,
   ClipboardIcon,
   IconBadge,
+  ListIcon,
   LogoutIcon,
   ShieldIcon,
   SlidersIcon,
@@ -24,8 +26,10 @@ import {
 } from "./icons";
 
 /**
- * The Super Admin panel (/admin) — deliberately SIMPLE, one screen,
- * in one fixed top-to-bottom order (tidied 2026-12-09):
+ * The Super Admin panel (/admin) — organised like the chamber
+ * Dashboard (reorganised 2026-12-09, Sabbir's order): a sidebar on
+ * desktop and a bottom bar on mobile switch between sections, one
+ * section on screen at a time, in this order:
  *
  *  1. Overview stats — chambers / doctors / accounts / revenue.
  *  2. Payment Claims — Owner-submitted claims to approve or reject.
@@ -188,6 +192,18 @@ async function jsonFetcher<T>(url: string): Promise<T> {
   return data as T;
 }
 
+/** The admin panel's sections — one open at a time (sidebar /
+ *  bottom-bar navigation, mirroring the chamber Dashboard). */
+type AdminView =
+  | "overview"
+  | "chambers"
+  | "doctors"
+  | "claims"
+  | "transactions"
+  | "record"
+  | "new"
+  | "accounts";
+
 export default function AdminPanel() {
   const { data: me } = useSWR<MeResponse>("/api/me", jsonFetcher);
   const isAdmin = !me?.authConfigured || me?.user?.role === "SUPER_ADMIN";
@@ -213,6 +229,7 @@ export default function AdminPanel() {
   const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(
     null,
   );
+  const [view, setView] = useState<AdminView>("overview");
 
   useEffect(() => {
     if (!toast) return;
@@ -247,8 +264,28 @@ export default function AdminPanel() {
     return chambers.find((c) => c.id === id)?.name ?? "Chamber";
   };
 
+  // Sections the admin may open — "নতুন চেম্বার" and "লগইন
+  // অ্যাকাউন্ট" only exist once login accounts are switched on
+  // (same condition their sections already render under).
+  const navItems: { key: AdminView; label: string; icon: React.ReactNode }[] = [
+    { key: "overview", label: "এক নজরে", icon: <ClipboardIcon className="h-6 w-6" /> },
+    { key: "chambers", label: "সব চেম্বার", icon: <BuildingIcon className="h-6 w-6" /> },
+    { key: "doctors", label: "সব ডাক্তার", icon: <StethoscopeIcon className="h-6 w-6" /> },
+    { key: "claims", label: "Payment Claims", icon: <BellIcon className="h-6 w-6" /> },
+    { key: "transactions", label: "লেনদেন", icon: <ListIcon className="h-6 w-6" /> },
+    { key: "record", label: "পেমেন্ট রেকর্ড", icon: <CashIcon className="h-6 w-6" /> },
+    ...(me?.authConfigured
+      ? [
+          { key: "new" as AdminView, label: "নতুন চেম্বার", icon: <UserPlusIcon className="h-6 w-6" /> },
+          { key: "accounts" as AdminView, label: "লগইন অ্যাকাউন্ট", icon: <UsersIcon className="h-6 w-6" /> },
+        ]
+      : []),
+  ];
+  const activeView = navItems.some((n) => n.key === view) ? view : "overview";
+  const pendingClaims = claimsData?.pendingCount ?? 0;
+
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 pb-14">
+    <div className="mx-auto w-full max-w-6xl px-4 pb-14">
       {/* ── Header ─────────────────────────────────────────── */}
       <motion.header
         initial={{ opacity: 0, y: 22 }}
@@ -346,6 +383,72 @@ export default function AdminPanel() {
             </p>
           )}
 
+          {/* ── Section layout: sidebar (PC) + bottom bar (mobile),
+              one section at a time — the Dashboard's pattern. ── */}
+          <div className="lg:flex lg:items-start lg:gap-5">
+            <aside className="sticky top-4 mt-5 hidden w-60 shrink-0 lg:block">
+              <div className={cardCls}>
+                <p className="font-display px-1 text-sm font-extrabold uppercase tracking-wide text-emerald-900/50 dark:text-emerald-100/50">
+                  মেনু
+                </p>
+                <nav className="mt-2.5 space-y-1.5" aria-label="Admin মেনু">
+                  {navItems.map((item) => (
+                    <button
+                      key={item.key}
+                      onClick={() => setView(item.key)}
+                      aria-current={activeView === item.key ? "page" : undefined}
+                      className={`font-display flex w-full items-center gap-3 rounded-2xl px-3.5 py-3 text-left text-[0.95rem] font-bold transition active:scale-[0.98] ${
+                        activeView === item.key
+                          ? "shadow-glow bg-gradient-to-r from-emerald-500 to-teal-600 text-white ring-1 ring-white/30"
+                          : "text-emerald-900 hover:bg-emerald-600/10 dark:text-emerald-50 dark:hover:bg-white/10"
+                      }`}
+                    >
+                      {item.icon}
+                      {item.label}
+                      {item.key === "claims" && pendingClaims > 0 && (
+                        <span
+                          className={`font-num ml-auto rounded-full px-2 py-0.5 text-xs font-extrabold ${
+                            activeView === "claims"
+                              ? "bg-white/20 text-white"
+                              : "bg-coral-500/15 text-coral-600 dark:text-coral-300"
+                          }`}
+                        >
+                          {bn(pendingClaims)}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </nav>
+                <div className="mt-4 space-y-1.5 border-t border-dashed border-emerald-900/10 pt-3 dark:border-white/10">
+                  <Link
+                    href="/dashboard"
+                    className="flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-semibold text-emerald-800 transition hover:bg-emerald-600/10 dark:text-emerald-100"
+                  >
+                    <StethoscopeIcon className="h-5 w-5" />
+                    Chamber Dashboard
+                  </Link>
+                  <Link
+                    href="/"
+                    className="flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-semibold text-emerald-800 transition hover:bg-emerald-600/10 dark:text-emerald-100"
+                  >
+                    <ClipboardIcon className="h-5 w-5" />
+                    হোমপেজ
+                  </Link>
+                </div>
+              </div>
+            </aside>
+
+            <div className="min-w-0 flex-1 pb-24 lg:pb-10">
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={activeView}
+                  initial={{ opacity: 0, y: 14 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.18 }}
+                >
+          {activeView === "overview" && (
+            <>
           {/* ── Overview stats ───────────────────────────── */}
           <div className="mt-5 flex items-center gap-3 px-1">
             <IconBadge tone="emerald" size="sm">
@@ -397,7 +500,11 @@ export default function AdminPanel() {
             ))}
           </div>
 
+            </>
+          )}
+
           {/* ── All chambers ─────────────────────────────── */}
+          {activeView === "chambers" && (
           <motion.section
             initial={{ opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
@@ -469,7 +576,10 @@ export default function AdminPanel() {
             )}
           </motion.section>
 
+          )}
+
           {/* ── All doctors, with their chamber ──────────── */}
+          {activeView === "doctors" && (
           <motion.section
             initial={{ opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
@@ -514,7 +624,10 @@ export default function AdminPanel() {
             )}
           </motion.section>
 
+          )}
+
           {/* ── Payment claims (Owner পাঠানো) ────────────── */}
+          {activeView === "claims" && (
           <PaymentClaimsSection
             claims={claimsData?.claims ?? []}
             notify={notify}
@@ -526,10 +639,16 @@ export default function AdminPanel() {
             }}
           />
 
+          )}
+
           {/* ── Transactions (history) ───────────────────── */}
+          {activeView === "transactions" && (
           <TransactionsSection payments={paymentsData?.payments ?? []} />
 
+          )}
+
           {/* ── Record a payment by hand ─────────────────── */}
+          {activeView === "record" && (
           <RecordPaymentSection
             chambers={chambers}
             notify={notify}
@@ -540,8 +659,10 @@ export default function AdminPanel() {
             }}
           />
 
+          )}
+
           {/* ── New chamber + owner (access দেওয়া) ──────── */}
-          {me.authConfigured && (
+          {me.authConfigured && activeView === "new" && (
             <CreateChamberForm
               notify={notify}
               fail={fail}
@@ -553,7 +674,7 @@ export default function AdminPanel() {
           )}
 
           {/* ── Accounts ─────────────────────────────────── */}
-          {me.authConfigured && (
+          {me.authConfigured && activeView === "accounts" && (
             <AccountsSection
               accounts={accounts}
               chambers={chambers}
@@ -567,13 +688,56 @@ export default function AdminPanel() {
               }}
             />
           )}
+                </motion.div>
+              </AnimatePresence>
+            </div>
+          </div>
+
+
+          {/* ── Bottom bar (mobile) — scrollable section nav ── */}
+          <nav
+            className="fixed inset-x-0 bottom-0 z-40 overflow-x-auto border-t border-white/40 bg-white/85 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_30px_rgba(4,47,46,0.15)] backdrop-blur-xl dark:border-white/10 dark:bg-emerald-950/85 lg:hidden"
+            aria-label="Admin মেনু"
+          >
+            <div className="flex min-w-max items-stretch px-1.5 py-1.5">
+              {navItems.map((item) => (
+                <button
+                  key={item.key}
+                  onClick={() => setView(item.key)}
+                  aria-current={activeView === item.key ? "page" : undefined}
+                  className={`relative flex min-w-[4.6rem] flex-col items-center gap-1 rounded-2xl px-2.5 py-2 text-[0.68rem] font-bold transition active:scale-95 ${
+                    activeView === item.key
+                      ? "text-emerald-700 dark:text-emerald-200"
+                      : "text-emerald-900/55 dark:text-emerald-100/55"
+                  }`}
+                >
+                  {activeView === item.key && (
+                    <motion.span
+                      layoutId="admin-bottom-bar-pill"
+                      className="absolute inset-x-1 top-1 bottom-1 rounded-2xl bg-emerald-600/10 ring-1 ring-emerald-600/20 dark:bg-emerald-400/15"
+                    />
+                  )}
+                  <span className="relative">{item.icon}</span>
+                  <span className="bn-text relative whitespace-nowrap leading-none">
+                    {item.label}
+                  </span>
+                  {item.key === "claims" && pendingClaims > 0 && (
+                    <span className="font-num absolute right-1.5 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-coral-500 px-1 text-[0.6rem] font-extrabold text-white">
+                      {bn(pendingClaims)}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          </nav>
+
         </>
       )}
 
       {/* ── Toast ──────────────────────────────────────────── */}
       <AnimatePresence>
         {toast && (
-          <div className="pointer-events-none fixed inset-x-0 bottom-5 z-50 flex justify-center px-4">
+          <div className="pointer-events-none fixed inset-x-0 bottom-24 z-50 flex justify-center px-4 lg:bottom-5">
             <motion.div
               initial={{ opacity: 0, y: 24, scale: 0.95 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
