@@ -8,6 +8,7 @@ import {
   QUEUE_WORK_ROLES,
   resolveActor,
 } from "@/lib/session";
+import { assertChamberSubscriptionActive } from "@/lib/subscription";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +22,7 @@ export async function POST(request: Request) {
     // RBAC: daily queue work, own chamber only.
     const actor = await resolveActor(request);
     assertRole(actor, QUEUE_WORK_ROLES);
+    await assertChamberSubscriptionActive(actor);
     const body = await readJson(request);
     const doctorId = asString(body.doctorId);
     if (!doctorId) throw new Error("আগে একজন ডাক্তার বেছে নিন।");

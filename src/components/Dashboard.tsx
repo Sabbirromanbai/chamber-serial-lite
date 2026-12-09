@@ -63,6 +63,13 @@ const REASON_CHIPS = ["জ্বর", "Follow-up", "Report দেখানো", 
 interface MeResponse {
   authConfigured: boolean;
   legacyMode: boolean;
+  /** The viewer's own chamber subscription (null = SUPER_ADMIN / no user). */
+  subscription: {
+    plan: string;
+    subEndsAt: string | null;
+    daysLeft: number | null;
+    expired: boolean;
+  } | null;
   user: {
     id: string;
     name: string;
@@ -382,6 +389,24 @@ export default function Dashboard() {
     window.location.href = "/";
   }
 
+  // Subscription expired → the whole dashboard is replaced by the
+  // renewal screen (the API routes answer 403 as well; this is the
+  // human-readable half). Signed-in accounts read their own chamber
+  // status from /api/me; legacy/open mode runs the default chamber,
+  // whose status rides on the queue state.
+  const expiredEndsAt = viewer
+    ? me?.subscription?.expired
+      ? me.subscription.subEndsAt
+      : undefined
+    : data?.subscription.expired
+      ? data.subscription.subEndsAt
+      : undefined;
+  if (expiredEndsAt !== undefined) {
+    return (
+      <SubscriptionExpiredScreen subEndsAt={expiredEndsAt} onLogout={logout} />
+    );
+  }
+
   if (error && !data) {
     return (
       <div className="mx-auto flex max-w-md flex-col items-center px-4 py-16 text-center">
@@ -518,6 +543,17 @@ export default function Dashboard() {
   ];
   const activeView = navItems.some((n) => n.key === view) ? view : "queue";
 
+  // Subscription status banner — always at the top for the chamber's
+  // own people (Owner/Staff; legacy/open mode runs the default
+  // chamber, whose status rides on the queue state). SUPER_ADMIN has
+  // no chamber subscription and DOCTOR accounts don't see billing.
+  // An expired chamber never gets here — the renewal screen above
+  // has already replaced the dashboard.
+  const bannerSub = viewer ? me?.subscription : data.subscription;
+  const showSubBanner =
+    bannerSub != null &&
+    (!viewer || viewer.role === "OWNER" || viewer.role === "STAFF");
+
   return (
     <div className="mx-auto w-full max-w-6xl px-3 sm:px-4 lg:flex lg:items-start lg:gap-5">
       {/* ── Toast (success feedback, top centre) ─────── */}
@@ -628,6 +664,14 @@ export default function Dashboard() {
             )
           )}
         </div>
+
+        {showSubBanner && bannerSub && (
+          <SubscriptionBanner
+            plan={bannerSub.plan}
+            subEndsAt={bannerSub.subEndsAt}
+            daysLeft={bannerSub.daysLeft}
+          />
+        )}
 
         {actionError && (
           <Banner
@@ -1685,6 +1729,77 @@ function Banner({
   );
 }
 
+/**
+ * Subscription status strip at the very top of the dashboard, so the
+ * chamber's people always see how long is left without digging into
+ * Settings: calm emerald while plenty of time remains, gold warning
+ * at 7 days or fewer, and an honest "date not set" state when the
+ * chamber has no subscription end date (e.g. the legacy chamber).
+ * Expired chambers never render this — the renewal screen takes over.
+ */
+function SubscriptionBanner({
+  plan,
+  subEndsAt,
+  daysLeft,
+}: {
+  plan: string;
+  subEndsAt: string | null;
+  daysLeft: number | null;
+}) {
+  if (daysLeft !== null && daysLeft < 0) return null; // expired — blocked earlier
+  const planLabel =
+    plan === "MULTI"
+      ? "Multiple Doctor"
+      : plan === "SINGLE"
+        ? "Single Doctor"
+        : "Free Trial (প্রথম মাস)";
+  const endText = subEndsAt
+    ? bn(
+        new Date(subEndsAt).toLocaleDateString("en-GB", {
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+        }),
+      )
+    : null;
+
+  let tone: "emerald" | "gold";
+  let text: string;
+  if (daysLeft === null) {
+    tone = "emerald";
+    text = `${planLabel} চলছে — সাবস্ক্রিপশনের মেয়াদের তারিখ সেট হয়নি`;
+  } else if (daysLeft <= 7) {
+    tone = "gold";
+    text =
+      daysLeft === 0
+        ? `${planLabel} — আজই সাবস্ক্রিপশনের শেষ দিন! renew করতে Super Admin-এর সাথে যোগাযোগ করুন`
+        : `${planLabel} — আর মাত্র ${bn(daysLeft)} দিন বাকি (শেষ: ${endText}) — renew করতে Super Admin-এর সাথে যোগাযোগ করুন`;
+  } else {
+    tone = "emerald";
+    text = `${planLabel} — আর ${bn(daysLeft)} দিন বাকি (শেষ: ${endText})`;
+  }
+
+  return (
+    <motion.p
+      initial={{ opacity: 0, y: -8 }}
+      animate={{ opacity: 1, y: 0 }}
+      className={`bn-text mt-3 flex items-center gap-2.5 rounded-3xl border px-4 py-2.5 text-sm font-semibold ${
+        tone === "gold"
+          ? "border-gold-500/30 bg-gold-400/20 text-amber-800 dark:border-gold-300/25 dark:bg-gold-400/10 dark:text-gold-200"
+          : "border-emerald-600/20 bg-emerald-600/[0.07] text-emerald-800 dark:border-emerald-300/20 dark:bg-emerald-400/10 dark:text-emerald-100"
+      }`}
+      role="status"
+    >
+      {tone === "gold" ? (
+        <AlertIcon className="h-5 w-5 shrink-0" />
+      ) : (
+        <CashIcon className="h-5 w-5 shrink-0" />
+      )}
+      {text}
+    </motion.p>
+  );
+}
+
 const ACTION_TONES = {
   emerald:
     "bg-emerald-600/10 text-emerald-800 ring-emerald-600/20 hover:bg-emerald-600/20 dark:bg-emerald-400/10 dark:text-emerald-100 dark:ring-emerald-300/20",
@@ -1974,6 +2089,54 @@ function DoctorEditForm({
           </div>
         </form>
       )}
+    </div>
+  );
+}
+
+/* ── Subscription-expired screen (replaces the whole dashboard) ── */
+
+function SubscriptionExpiredScreen({
+  subEndsAt,
+  onLogout,
+}: {
+  subEndsAt: string | null;
+  onLogout: () => void;
+}) {
+  const endText = subEndsAt
+    ? bn(
+        new Date(subEndsAt).toLocaleDateString("en-GB", {
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+        }),
+      )
+    : null;
+  return (
+    <div className="mx-auto flex max-w-md flex-col items-center px-4 py-16 text-center">
+      <IconBadge tone="coral" size="lg">
+        <AlertIcon className="h-8 w-8" />
+      </IconBadge>
+      <h1 className="font-display mt-4 text-2xl font-extrabold">
+        সাবস্ক্রিপশনের মেয়াদ শেষ
+      </h1>
+      <p className="bn-text mt-2 leading-relaxed text-emerald-900/70 dark:text-emerald-100/70">
+        {endText
+          ? `আপনার চেম্বারের সাবস্ক্রিপশন ${endText} তারিখে শেষ হয়ে গেছে।`
+          : "আপনার চেম্বারের সাবস্ক্রিপশনের মেয়াদ শেষ হয়ে গেছে।"}{" "}
+        তাই dashboard ও রোগীদের লাইভ সিরিয়াল আপাতত বন্ধ আছে।
+      </p>
+      <p className="bn-text mt-3 rounded-2xl border border-gold-500/30 bg-gold-400/15 px-4 py-3 font-semibold text-amber-800 dark:border-gold-300/25 dark:bg-gold-400/10 dark:text-gold-200">
+        সেবা আবার চালু করতে renew করুন — Super Admin-এর সাথে যোগাযোগ
+        করুন।
+      </p>
+      <motion.button
+        whileTap={{ scale: 0.96 }}
+        onClick={() => void onLogout()}
+        className="mt-5 inline-flex items-center gap-2 rounded-2xl border border-emerald-600/30 bg-white/60 px-5 py-2.5 font-semibold text-emerald-700 backdrop-blur transition hover:bg-emerald-600 hover:text-white dark:bg-white/5 dark:text-emerald-200"
+      >
+        <LogoutIcon className="h-5 w-5" />
+        লগআউট
+      </motion.button>
     </div>
   );
 }

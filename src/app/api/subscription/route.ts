@@ -7,6 +7,7 @@ import {
   CHAMBER_MANAGE_ROLES,
   resolveActor,
 } from "@/lib/session";
+import { toChamberSubscription } from "@/lib/subscription";
 
 export const dynamic = "force-dynamic";
 
@@ -43,9 +44,9 @@ export async function GET(request: Request) {
       });
     }
     const subEndsAt = chamber.subEndsAt;
-    const daysLeft = subEndsAt
-      ? Math.ceil((subEndsAt.getTime() - Date.now()) / 86_400_000)
-      : null;
+    // Same shared computation the expiry enforcement uses
+    // (src/lib/subscription.ts), so the two can never disagree.
+    const daysLeft = toChamberSubscription(chamber).daysLeft;
     return NextResponse.json({
       chamberName: chamber.name,
       plan: chamber.plan,

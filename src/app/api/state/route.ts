@@ -1,15 +1,35 @@
 import { NextResponse } from "next/server";
-import { getQueueState } from "@/lib/queue";
+import { getQueueState, DEFAULT_CHAMBER_ID } from "@/lib/queue";
 import { errorResponse } from "@/lib/api";
+import { getSessionUser } from "@/lib/session";
+import {
+  getChamberSubscription,
+  SubscriptionExpiredError,
+} from "@/lib/subscription";
 
 export const dynamic = "force-dynamic";
 
 /**
  * Full queue state for every doctor.
  * Optional ?doctor=<id>&serial=12 adds that patient's own position.
+ *
+ * Public for patients (no login) — but a signed-in chamber account
+ * (OWNER / STAFF / DOCTOR) whose subscription has expired gets the
+ * 403 SUBSCRIPTION_EXPIRED block instead: the dashboard must not
+ * keep working off this feed. SUPER_ADMIN is never blocked. For
+ * anonymous visitors the state itself carries the default chamber's
+ * subscription flag, and an expired chamber's queue is not served
+ * (see getQueueState).
  */
 export async function GET(request: Request) {
   try {
+    const user = await getSessionUser(request);
+    if (user && user.role !== "SUPER_ADMIN") {
+      const sub = await getChamberSubscription(
+        user.chamberId ?? DEFAULT_CHAMBER_ID,
+      );
+      if (sub?.expired) throw new SubscriptionExpiredError(sub.subEndsAt);
+    }
     const params = new URL(request.url).searchParams;
     const rawSerial = params.get("serial");
     const doctorId = params.get("doctor");

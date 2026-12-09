@@ -8,6 +8,7 @@ import {
   CHAMBER_MANAGE_ROLES,
   resolveActor,
 } from "@/lib/session";
+import { assertChamberSubscriptionActive } from "@/lib/subscription";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +21,7 @@ export async function PUT(
     // RBAC: chamber management, own chamber only.
     const actor = await resolveActor(request);
     assertRole(actor, CHAMBER_MANAGE_ROLES);
+    await assertChamberSubscriptionActive(actor);
     const { id } = await context.params;
     const body = await readJson(request);
     const fields = parseDoctorFields(body, false);
@@ -46,6 +48,7 @@ export async function DELETE(
     // RBAC: chamber management, own chamber only.
     const actor = await resolveActor(request);
     assertRole(actor, CHAMBER_MANAGE_ROLES);
+    await assertChamberSubscriptionActive(actor);
     const { id } = await context.params;
     const doctor = await prisma.doctor.findUnique({ where: { id } });
     if (!doctor) throw new Error("ডাক্তারকে পাওয়া যায়নি।");

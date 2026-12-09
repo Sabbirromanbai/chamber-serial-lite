@@ -7,6 +7,7 @@ import {
   CHAMBER_MANAGE_ROLES,
   resolveActor,
 } from "@/lib/session";
+import { assertChamberSubscriptionActive } from "@/lib/subscription";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +21,7 @@ export async function POST(request: Request) {
     // queue work — OWNER / SUPER_ADMIN only (locked role rules).
     const actor = await resolveActor(request);
     assertRole(actor, CHAMBER_MANAGE_ROLES);
+    await assertChamberSubscriptionActive(actor);
     const body = await readJson(request);
     const action = body.action as Action;
     if (!ACTIONS.includes(action)) throw new Error("সঠিক কাজটি বেছে নিন।");

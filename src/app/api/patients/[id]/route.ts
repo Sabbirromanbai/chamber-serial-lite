@@ -8,6 +8,7 @@ import {
   QUEUE_WORK_ROLES,
   resolveActor,
 } from "@/lib/session";
+import { assertChamberSubscriptionActive } from "@/lib/subscription";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +24,7 @@ export async function POST(
     // RBAC: daily queue work, own chamber only.
     const actor = await resolveActor(request);
     assertRole(actor, QUEUE_WORK_ROLES);
+    await assertChamberSubscriptionActive(actor);
     const { id } = await context.params;
     const body = await readJson(request);
     const action = body.action as Action;

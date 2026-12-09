@@ -7,6 +7,7 @@ import {
   CHAMBER_MANAGE_ROLES,
   resolveActor,
 } from "@/lib/session";
+import { assertChamberSubscriptionActive } from "@/lib/subscription";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +20,7 @@ export async function PUT(request: Request) {
     // RBAC: settings are chamber management — OWNER / SUPER_ADMIN only.
     const actor = await resolveActor(request);
     assertRole(actor, CHAMBER_MANAGE_ROLES);
+    await assertChamberSubscriptionActive(actor);
     const body = await readJson(request);
     const chamberName = asString(body.chamberName);
     if (!chamberName || chamberName.length > 80)

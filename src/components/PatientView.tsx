@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import useSWR from "swr";
 import { AnimatePresence, motion } from "framer-motion";
 import type { PatientDTO, QueueState } from "@/lib/queue";
-import { fetcher } from "@/lib/client";
+import { fetcher, type ApiError } from "@/lib/client";
 import { bn, dhakaTodayPretty } from "@/lib/format";
 import { findNameMatches, maskPhone, parseSerialQuery } from "@/lib/search";
 import {
@@ -40,6 +40,29 @@ const cardCls =
 interface OwnSelection {
   doctorId: string;
   serial: number;
+}
+
+/**
+ * Shown instead of the live queue when the chamber's subscription
+ * has run out (the state API stops serving the queue then). Polite
+ * and short — the patient just needs to contact the chamber directly.
+ */
+function ServiceOffNotice({ chamberName }: { chamberName?: string }) {
+  return (
+    <div className="mx-auto flex max-w-md flex-col items-center px-4 py-16 text-center">
+      <IconBadge tone="coral" size="lg">
+        <PauseIcon className="h-8 w-8" />
+      </IconBadge>
+      <h1 className="font-display mt-4 text-xl font-bold">
+        সেবাটি সাময়িকভাবে বন্ধ আছে
+      </h1>
+      <p className="bn-text mt-2 leading-relaxed text-emerald-900/70 dark:text-emerald-100/70">
+        দুঃখিত{chamberName ? ` — ${chamberName}-এর` : " — এই চেম্বারের"}{" "}
+        অনলাইন সিরিয়াল সেবাটি এখন বন্ধ আছে। সিরিয়ালের জন্য অনুগ্রহ করে
+        চেম্বারে সরাসরি যোগাযোগ করুন।
+      </p>
+    </div>
+  );
 }
 
 export default function PatientView() {
@@ -149,6 +172,11 @@ export default function PatientView() {
   }
 
   if (error && !data) {
+    // A signed-in account of an expired chamber gets the 403 block
+    // from /api/state — show the same polite notice, not an error.
+    if ((error as ApiError).code === "SUBSCRIPTION_EXPIRED") {
+      return <ServiceOffNotice />;
+    }
     return (
       <div className="mx-auto flex max-w-md flex-col items-center px-4 py-16 text-center">
         <IconBadge tone="coral" size="lg">
@@ -169,6 +197,12 @@ export default function PatientView() {
         <div className="shimmer relative mt-4 h-40 overflow-hidden rounded-[1.75rem] bg-emerald-600/15 dark:bg-white/5" />
       </div>
     );
+  }
+
+  // Subscription expired — the queue is not served at all; show the
+  // polite notice instead of an empty queue.
+  if (data.subscription.expired) {
+    return <ServiceOffNotice chamberName={data.settings.chamberName} />;
   }
 
   const own = data.own;

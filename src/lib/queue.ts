@@ -9,6 +9,7 @@ import type {
 import { prisma } from "./prisma";
 import { dhakaToday } from "./format";
 import { isAnyAuthEnabled } from "./auth-config";
+import { toChamberSubscription } from "./subscription";
 
 /**
  * The first (and currently only) chamber has a fixed id, so all
@@ -90,6 +91,19 @@ export interface QueueState {
   notice: NoticeDTO | null;
   doctors: DoctorDTO[];
   own: PatientDTO | null;
+  /**
+   * The default chamber's subscription state. When `expired` is true
+   * the queue above is deliberately emptied (doctors/own/notice) —
+   * the service is off until the Super Admin renews (see
+   * src/lib/subscription.ts). plan/daysLeft feed the dashboard's
+   * subscription status banner.
+   */
+  subscription: {
+    plan: string;
+    subEndsAt: string | null;
+    daysLeft: number | null;
+    expired: boolean;
+  };
 }
 
 /** The single settings row, created with friendly defaults on first run. */
@@ -262,7 +276,7 @@ export function buildState(
   doctors: Doctor[],
   day: DayWithRelations,
   own?: { doctorId: string; serial: number },
-): QueueState {
+): Omit<QueueState, "subscription"> {
   const globalNotice = day.notices.find((n) => n.doctorId === null);
   const doctorDTOs: DoctorDTO[] = [];
   let ownDTO: PatientDTO | null = null;
@@ -316,7 +330,31 @@ export async function getQueueState(own?: {
       notices: true,
     },
   });
-  return buildState(settings, doctors, day, own);
+  const state = buildState(settings, doctors, day, own);
+
+  // Subscription enforcement for the public surface: this state is
+  // the default chamber's queue (patient page, homepage, poster).
+  // When that chamber's subscription has run out, the live queue is
+  // no longer served — the pages show the "service off" notice from
+  // the flag instead (see src/lib/subscription.ts).
+  const chamber = await ensureDefaultChamber();
+  const sub = toChamberSubscription(chamber);
+  const subscription = {
+    plan: sub.plan,
+    expired: sub.expired,
+    daysLeft: sub.daysLeft,
+    subEndsAt: sub.subEndsAt ? sub.subEndsAt.toISOString() : null,
+  };
+  if (!sub.expired) return { ...state, subscription };
+  return {
+    ...state,
+    isPaused: false,
+    ended: false,
+    notice: null,
+    doctors: [],
+    own: null,
+    subscription,
+  };
 }
 
 /** Throw a friendly error when the day cannot accept queue changes. */

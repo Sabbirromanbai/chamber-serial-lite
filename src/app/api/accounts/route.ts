@@ -16,6 +16,7 @@ import {
   ROLES,
   type Role,
 } from "@/lib/session";
+import { assertChamberSubscriptionActive } from "@/lib/subscription";
 
 export const dynamic = "force-dynamic";
 
@@ -67,6 +68,7 @@ export async function GET(request: Request) {
     }
     const actor = await resolveActor(request);
     assertRole(actor, CHAMBER_MANAGE_ROLES);
+    await assertChamberSubscriptionActive(actor);
     const where =
       actor.kind === "user" && actor.user.role !== "SUPER_ADMIN"
         ? { chamberId: actor.user.chamberId ?? DEFAULT_CHAMBER_ID }
@@ -94,6 +96,7 @@ export async function POST(request: Request) {
     }
     const actor = await resolveActor(request);
     assertRole(actor, CHAMBER_MANAGE_ROLES);
+    await assertChamberSubscriptionActive(actor);
 
     const body = await readJson(request);
     const name = asString(body.name);
@@ -160,6 +163,7 @@ export async function DELETE(request: Request) {
     }
     const actor = await resolveActor(request);
     assertRole(actor, CHAMBER_MANAGE_ROLES);
+    await assertChamberSubscriptionActive(actor);
 
     const id = new URL(request.url).searchParams.get("id") ?? "";
     const target = await prisma.user.findUnique({ where: { id } });

@@ -8,6 +8,7 @@ import {
   QUEUE_WORK_ROLES,
   resolveActor,
 } from "@/lib/session";
+import { assertChamberSubscriptionActive } from "@/lib/subscription";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +24,7 @@ export async function POST(request: Request) {
     // RBAC: the delay notice is daily queue work (staff included).
     const actor = await resolveActor(request);
     assertRole(actor, QUEUE_WORK_ROLES);
+    await assertChamberSubscriptionActive(actor);
     const body = await readJson(request);
     const delayMinutes = asInt(body.delayMinutes);
     const message = asString(body.message);
@@ -68,6 +70,7 @@ export async function DELETE(request: Request) {
   try {
     const actor = await resolveActor(request);
     assertRole(actor, QUEUE_WORK_ROLES);
+    await assertChamberSubscriptionActive(actor);
     const doctorId =
       new URL(request.url).searchParams.get("doctorId") || null;
     if (doctorId) await assertDoctorInChamber(actor, doctorId);

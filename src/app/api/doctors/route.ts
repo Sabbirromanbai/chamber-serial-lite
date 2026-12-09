@@ -11,6 +11,7 @@ import {
   CHAMBER_MANAGE_ROLES,
   resolveActor,
 } from "@/lib/session";
+import { assertChamberSubscriptionActive } from "@/lib/subscription";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +22,7 @@ export async function POST(request: Request) {
     // SUPER_ADMIN only, and the new doctor lands in the actor's chamber.
     const actor = await resolveActor(request);
     assertRole(actor, CHAMBER_MANAGE_ROLES);
+    await assertChamberSubscriptionActive(actor);
     const body = await readJson(request);
     const fields = parseDoctorFields(body, true);
     await ensureDoctors(); // first-run migration of the legacy profile
