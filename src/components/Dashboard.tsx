@@ -11,7 +11,12 @@ import { fileToImageDataUrl } from "@/lib/image";
 import AccountsPanel from "./AccountsPanel";
 import ProfileMenu from "./ProfileMenu";
 import { bn, dhakaTodayPretty, formatTime } from "@/lib/format";
-import { findPackage } from "@/lib/pricing";
+import {
+  CLAIM_METHODS,
+  findPackage,
+  PACKAGES,
+  PAYMENT_NUMBER,
+} from "@/lib/pricing";
 import { normalizeDigits } from "@/lib/search";
 import {
   EmptyState,
@@ -252,6 +257,9 @@ export default function Dashboard() {
     !viewer || viewer.role === "SUPER_ADMIN" || viewer.role === "OWNER";
 
   const [view, setView] = useState<DashView>("queue");
+  // Expired chamber: the Owner may swap the renewal screen for the
+  // billing section (the only screen still reachable while expired).
+  const [showBilling, setShowBilling] = useState(false);
   const [busy, setBusy] = useState<string>("");
   const [actionError, setActionError] = useState<string>("");
   const [copied, setCopied] = useState(false);
@@ -402,8 +410,30 @@ export default function Dashboard() {
       ? data.subscription.subEndsAt
       : undefined;
   if (expiredEndsAt !== undefined) {
+    // Billing is the one thing an expired Owner may still open —
+    // paying is how the chamber comes back. Staff / Doctor accounts
+    // only get the renewal notice (billing is the owner's business).
+    const canPay = !viewer || viewer.role === "OWNER";
+    if (canPay && showBilling) {
+      return (
+        <div className="mx-auto w-full max-w-2xl px-4 pb-14">
+          <button
+            type="button"
+            onClick={() => setShowBilling(false)}
+            className="bn-text mt-4 inline-flex items-center gap-1.5 rounded-full border border-emerald-600/30 bg-white/60 px-4 py-2 text-sm font-semibold text-emerald-700 backdrop-blur transition hover:bg-emerald-600 hover:text-white dark:bg-white/5 dark:text-emerald-200"
+          >
+            ← পেছনে যান
+          </button>
+          <BillingSection />
+        </div>
+      );
+    }
     return (
-      <SubscriptionExpiredScreen subEndsAt={expiredEndsAt} onLogout={logout} />
+      <SubscriptionExpiredScreen
+        subEndsAt={expiredEndsAt}
+        onLogout={logout}
+        onPay={canPay ? () => setShowBilling(true) : undefined}
+      />
     );
   }
 
@@ -1464,7 +1494,7 @@ export default function Dashboard() {
 
             {activeView === "settings" && canManage && (
               <>
-                <SubscriptionCard />
+                <BillingSection />
                 <section className={`${cardCls} mt-4`}>
                   <div className="flex items-center gap-3">
                     <IconBadge tone="emerald" size="sm">
@@ -2098,9 +2128,12 @@ function DoctorEditForm({
 function SubscriptionExpiredScreen({
   subEndsAt,
   onLogout,
+  onPay,
 }: {
   subEndsAt: string | null;
   onLogout: () => void;
+  /** Owners get a working path into the billing section to pay. */
+  onPay?: () => void;
 }) {
   const endText = subEndsAt
     ? bn(
@@ -2126,9 +2159,19 @@ function SubscriptionExpiredScreen({
         তাই dashboard ও রোগীদের লাইভ সিরিয়াল আপাতত বন্ধ আছে।
       </p>
       <p className="bn-text mt-3 rounded-2xl border border-gold-500/30 bg-gold-400/15 px-4 py-3 font-semibold text-amber-800 dark:border-gold-300/25 dark:bg-gold-400/10 dark:text-gold-200">
-        সেবা আবার চালু করতে renew করুন — Super Admin-এর সাথে যোগাযোগ
-        করুন।
+        সেবা আবার চালু করতে renew করুন — নিচে থেকে নিজেই payment করে
+        claim পাঠাতে পারবেন, অথবা Super Admin-এর সাথে যোগাযোগ করুন।
       </p>
+      {onPay && (
+        <motion.button
+          whileTap={{ scale: 0.96 }}
+          onClick={onPay}
+          className="shadow-glow font-display mt-5 inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 px-6 py-3 font-bold text-white ring-1 ring-white/30 transition hover:brightness-110"
+        >
+          <CashIcon className="h-5 w-5" />
+          এখনই Payment করে Renew করুন
+        </motion.button>
+      )}
       <motion.button
         whileTap={{ scale: 0.96 }}
         onClick={() => void onLogout()}
@@ -2141,7 +2184,33 @@ function SubscriptionExpiredScreen({
   );
 }
 
-/* ── Subscription + billing card (Owner / Super Admin, settings) ── */
+/* ── Billing section (Owner / Super Admin) ───────────────────────
+ * GasHisab-style manual payment:
+ *  1. subscription status + days left,
+ *  2. plan cards with the locked prices (src/lib/pricing.ts),
+ *  3. pay to ONE number (bKash / Nagad / Rocket) + a 3-step guide,
+ *  4. submit a payment claim (TrxID + sender number + payer name),
+ *  5. my claims with status badges + the payment history.
+ * The Super Admin approves claims in the Admin Panel; approval is
+ * what actually extends the subscription. This section is also the
+ * renewal path for an EXPIRED chamber — /api/subscription stays
+ * reachable while everything else is blocked.
+ */
+
+interface SubscriptionClaimItem {
+  id: string;
+  package: string;
+  plan: string;
+  months: number;
+  amount: number;
+  method: string;
+  trxId: string;
+  senderNumber: string;
+  payerName: string;
+  status: string;
+  createdAt: string;
+  decidedAt: string | null;
+}
 
 interface SubscriptionResponse {
   chamberName?: string;
@@ -2158,13 +2227,54 @@ interface SubscriptionResponse {
     note: string | null;
     paidAt: string;
   }[];
+  claims: SubscriptionClaimItem[];
 }
 
-function SubscriptionCard() {
-  const { data: sub } = useSWR<SubscriptionResponse>(
+const CLAIM_STATUS_BADGES: Record<
+  string,
+  { label: string; cls: string }
+> = {
+  PENDING: {
+    label: "অপেক্ষমাণ",
+    cls: "bg-gold-400/20 text-gold-700 ring-gold-500/30 dark:text-gold-300",
+  },
+  APPROVED: {
+    label: "অনুমোদিত",
+    cls: "bg-emerald-600/10 text-emerald-700 ring-emerald-600/20 dark:text-emerald-200",
+  },
+  REJECTED: {
+    label: "বাতিল",
+    cls: "bg-coral-500/10 text-coral-600 ring-coral-500/30 dark:text-coral-300",
+  },
+};
+
+function fmtDay(iso: string): string {
+  return bn(
+    new Date(iso).toLocaleDateString("en-GB", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    }),
+  );
+}
+
+function BillingSection() {
+  const { data: sub, mutate: mutateSub } = useSWR<SubscriptionResponse>(
     "/api/subscription",
     jsonFetcher,
   );
+
+  // Claim form state.
+  const [pickedPackage, setPickedPackage] = useState<string | null>(null);
+  const [claimMethod, setClaimMethod] = useState<string>(CLAIM_METHODS[0]);
+  const [trxId, setTrxId] = useState("");
+  const [senderNumber, setSenderNumber] = useState("");
+  const [payerName, setPayerName] = useState("");
+  const [claimBusy, setClaimBusy] = useState(false);
+  const [claimError, setClaimError] = useState("");
+  const [claimOk, setClaimOk] = useState("");
+  const [numberCopied, setNumberCopied] = useState(false);
+
   if (!sub) return null;
 
   const planLabel =
@@ -2174,15 +2284,75 @@ function SubscriptionCard() {
         ? "Single Doctor"
         : "Free Trial (প্রথম মাস)";
   const expired = sub.daysLeft !== null && sub.daysLeft < 0;
-  const endText = sub.subEndsAt
-    ? bn(
-        new Date(sub.subEndsAt).toLocaleDateString("en-GB", {
-          day: "numeric",
-          month: "short",
-          year: "numeric",
+  const endText = sub.subEndsAt ? fmtDay(sub.subEndsAt) : null;
+
+  // Plan cards for the chamber's own tier. A Free Trial chamber has
+  // not picked a tier yet, so it sees both.
+  const tiers: ("SINGLE" | "MULTI")[] =
+    sub.plan === "MULTI"
+      ? ["MULTI"]
+      : sub.plan === "SINGLE"
+        ? ["SINGLE"]
+        : ["SINGLE", "MULTI"];
+  const visiblePackages = PACKAGES.filter((p) => tiers.includes(p.plan));
+  const packageKey =
+    pickedPackage && visiblePackages.some((p) => p.key === pickedPackage)
+      ? pickedPackage
+      : sub.plan === "MULTI"
+        ? "MULTI_1M"
+        : "SINGLE_1M";
+  const selectedPkg = findPackage(packageKey);
+  const hasPendingClaim = sub.claims.some((c) => c.status === "PENDING");
+
+  async function copyNumber() {
+    try {
+      await navigator.clipboard.writeText(PAYMENT_NUMBER);
+      setNumberCopied(true);
+      setTimeout(() => setNumberCopied(false), 2000);
+    } catch {
+      setClaimError("কপি করা যায়নি — নম্বরটি দেখে হাতে লিখে নিন।");
+    }
+  }
+
+  async function submitClaim(e: React.FormEvent) {
+    e.preventDefault();
+    setClaimBusy(true);
+    setClaimError("");
+    setClaimOk("");
+    try {
+      const res = await fetch("/api/subscription/claim", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          package: packageKey,
+          method: claimMethod,
+          trxId,
+          senderNumber,
+          payerName,
         }),
-      )
-    : null;
+      });
+      const data: unknown = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(
+          (data as { error?: string } | null)?.error ??
+            "Claim পাঠানো যায়নি।",
+        );
+      }
+      setTrxId("");
+      setSenderNumber("");
+      setPayerName("");
+      setClaimOk(
+        "Claim পাঠানো হয়েছে — Admin টাকা verify করে Approve করলেই আপনার সাবস্ক্রিপশনের মেয়াদ বেড়ে যাবে।",
+      );
+      await mutateSub();
+    } catch (err) {
+      setClaimError(
+        err instanceof Error ? err.message : "Claim পাঠানো যায়নি।",
+      );
+    } finally {
+      setClaimBusy(false);
+    }
+  }
 
   return (
     <section className={`${cardCls} mt-4`}>
@@ -2201,6 +2371,8 @@ function SubscriptionCard() {
           {expired ? "মেয়াদ শেষ" : planLabel}
         </span>
       </div>
+
+      {/* ── Status ── */}
       <div className="mt-3.5 grid grid-cols-2 gap-2.5">
         <div className="rounded-2xl bg-emerald-600/[0.06] px-3.5 py-3 ring-1 ring-emerald-600/10 dark:bg-white/5 dark:ring-white/10">
           <span className="bn-text block text-xs text-emerald-900/60 dark:text-emerald-100/60">
@@ -2232,44 +2404,334 @@ function SubscriptionCard() {
       {expired && (
         <p className="bn-text mt-3 flex items-start gap-2 rounded-2xl border border-coral-500/30 bg-coral-500/10 px-3.5 py-2.5 text-sm font-semibold text-coral-700 dark:text-coral-200">
           <AlertIcon className="mt-0.5 h-5 w-5 shrink-0" />
-          সাবস্ক্রিপশনের মেয়াদ শেষ হয়ে গেছে — renew করতে Admin-এর সাথে
-          যোগাযোগ করুন।
+          সাবস্ক্রিপশনের মেয়াদ শেষ হয়ে গেছে — নিচে থেকে payment করে
+          claim পাঠালেই Admin Approve করার সাথে সাথে আবার চালু হয়ে
+          যাবে।
         </p>
       )}
+
+      {/* ── Plan cards ── */}
+      {tiers.map((tier) => (
+        <div key={tier} className="mt-5">
+          <h3 className="font-display text-base font-bold">
+            {tier === "MULTI" ? "Multiple Doctor" : "Single Doctor"}{" "}
+            <span className="bn-text text-sm font-semibold text-emerald-900/55 dark:text-emerald-100/55">
+              প্যাকেজ বেছে নিন
+            </span>
+          </h3>
+          <div className="mt-2.5 grid gap-2.5 sm:grid-cols-3">
+            {PACKAGES.filter((p) => p.plan === tier).map((p) => {
+              const active = p.key === packageKey;
+              return (
+                <button
+                  key={p.key}
+                  type="button"
+                  onClick={() => setPickedPackage(p.key)}
+                  aria-pressed={active}
+                  className={`rounded-3xl px-4 py-3.5 text-left ring-2 transition ${
+                    active
+                      ? "bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-glow ring-emerald-300/60"
+                      : "bg-emerald-600/[0.06] ring-emerald-600/10 hover:ring-emerald-500/40 dark:bg-white/5 dark:ring-white/10"
+                  }`}
+                >
+                  <span className="bn-text flex items-center justify-between text-sm font-bold">
+                    {p.months === 1
+                      ? "১ মাস"
+                      : p.months === 6
+                        ? "৬ মাস"
+                        : "১ বছর"}
+                    {p.months === 6 && (
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
+                          active
+                            ? "bg-white/20 text-white"
+                            : "bg-gold-400/25 text-gold-700 dark:text-gold-300"
+                        }`}
+                      >
+                        ১০% ছাড়
+                      </span>
+                    )}
+                    {p.months === 12 && (
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
+                          active
+                            ? "bg-white/20 text-white"
+                            : "bg-gold-400/25 text-gold-700 dark:text-gold-300"
+                        }`}
+                      >
+                        ২০% ছাড়
+                      </span>
+                    )}
+                  </span>
+                  <span className="font-display font-num mt-1 block text-2xl font-extrabold">
+                    ৳{bn(p.price)}
+                  </span>
+                  <span
+                    className={`bn-text block text-xs font-semibold ${
+                      active
+                        ? "text-white/75"
+                        : "text-emerald-900/55 dark:text-emerald-100/55"
+                    }`}
+                  >
+                    {active ? "✓ বেছে নেওয়া হয়েছে" : "কিনতে চাইলে চাপ দিন"}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+
+      {/* ── Pay to the one number ── */}
+      <div className="relative mt-5 overflow-hidden rounded-3xl bg-gradient-to-br from-emerald-600 via-emerald-800 to-teal-950 px-4 py-4 text-white ring-1 ring-white/25">
+        <div
+          className="pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-gold-300/80 to-transparent"
+          aria-hidden
+        />
+        <p className="bn-text text-sm font-semibold text-emerald-100">
+          এই নম্বরে টাকা পাঠান — bKash, Nagad, Rocket সব একই নম্বর
+        </p>
+        <div className="mt-1.5 flex flex-wrap items-center gap-3">
+          <span className="font-display font-num text-3xl font-extrabold tracking-wide drop-shadow-sm sm:text-4xl">
+            {bn(PAYMENT_NUMBER)}
+          </span>
+          <button
+            type="button"
+            onClick={() => void copyNumber()}
+            className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3.5 py-2 text-sm font-bold ring-1 ring-white/30 backdrop-blur transition hover:bg-white/20"
+          >
+            {numberCopied ? (
+              <CheckIcon className="h-4 w-4" />
+            ) : (
+              <CopyIcon className="h-4 w-4" />
+            )}
+            {numberCopied ? "কপি হয়েছে" : "নম্বর কপি করুন"}
+          </button>
+        </div>
+        <ol className="bn-text mt-3.5 space-y-2 text-sm leading-relaxed text-emerald-50">
+          <li className="flex gap-2.5">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gold-400 font-display text-sm font-extrabold text-amber-950">
+              ১
+            </span>
+            উপরে থেকে প্যাকেজ বেছে, আপনার bKash / Nagad / Rocket app
+            থেকে এই নম্বরে ঠিক {selectedPkg ? `৳${bn(selectedPkg.price)}` : "প্যাকেজের টাকা"} Send
+            Money করুন।
+          </li>
+          <li className="flex gap-2.5">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gold-400 font-display text-sm font-extrabold text-amber-950">
+              ২
+            </span>
+            Payment হয়ে গেলে SMS-এ আসা Transaction ID (TrxID) টা
+            নোট করে রাখুন।
+          </li>
+          <li className="flex gap-2.5">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gold-400 font-display text-sm font-extrabold text-amber-950">
+              ৩
+            </span>
+            নিচের ফর্মে TrxID, যে নম্বর থেকে পাঠিয়েছেন আর আপনার নাম
+            দিয়ে claim পাঠান — Admin verify করে Approve করলেই মেয়াদ
+            বেড়ে যাবে।
+          </li>
+        </ol>
+      </div>
+
+      {/* ── Claim form ── */}
+      <form className="mt-5 space-y-3" onSubmit={(e) => void submitClaim(e)}>
+        <h3 className="font-display flex items-center gap-2 text-base font-bold">
+          <ClipboardIcon className="h-5 w-5" />
+          Payment Claim পাঠান
+        </h3>
+        {hasPendingClaim && (
+          <p className="bn-text flex items-start gap-2 rounded-2xl border border-gold-500/30 bg-gold-400/10 px-3.5 py-2.5 text-sm font-semibold text-gold-700 dark:text-gold-300">
+            <HourglassIcon className="mt-0.5 h-5 w-5 shrink-0" />
+            আপনার একটি claim এখন যাচাই চলছে — সেটার সিদ্ধান্ত হলে এখানে
+            দেখতে পাবেন।
+          </p>
+        )}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className={labelCls}>
+              <ClipboardIcon />
+              প্যাকেজ
+            </label>
+            <div className="relative">
+              <select
+                className={selectCls}
+                value={packageKey}
+                onChange={(e) => setPickedPackage(e.target.value)}
+                required
+              >
+                {visiblePackages.map((p) => (
+                  <option key={p.key} value={p.key}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+              <SelectChevron />
+            </div>
+          </div>
+          <div>
+            <label className={labelCls}>
+              <CashIcon />
+              মাধ্যম
+            </label>
+            <div className="relative">
+              <select
+                className={selectCls}
+                value={claimMethod}
+                onChange={(e) => setClaimMethod(e.target.value)}
+                required
+              >
+                {CLAIM_METHODS.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+              <SelectChevron />
+            </div>
+          </div>
+        </div>
+        <div>
+          <label className={labelCls}>
+            <ClipboardIcon />
+            Transaction ID (TrxID)
+          </label>
+          <input
+            className={inputCls}
+            value={trxId}
+            onChange={(e) => setTrxId(e.target.value)}
+            placeholder="যেমন: 9HX7K2ABCD"
+            autoCapitalize="characters"
+            required
+          />
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className={labelCls}>
+              <PhoneIcon />
+              যে নম্বর থেকে পাঠিয়েছেন
+            </label>
+            <input
+              className={`${inputCls} font-num`}
+              value={senderNumber}
+              onChange={(e) => setSenderNumber(e.target.value)}
+              placeholder="01XXXXXXXXX"
+              inputMode="tel"
+              required
+            />
+          </div>
+          <div>
+            <label className={labelCls}>
+              <UsersIcon />
+              আপনার নাম (যিনি টাকা পাঠিয়েছেন)
+            </label>
+            <input
+              className={inputCls}
+              value={payerName}
+              onChange={(e) => setPayerName(e.target.value)}
+              placeholder="আপনার পুরো নাম"
+              required
+            />
+          </div>
+        </div>
+        {claimError && (
+          <p className="bn-text flex items-start gap-2 rounded-2xl border border-coral-500/30 bg-coral-500/10 px-3.5 py-2.5 text-sm font-semibold text-coral-700 dark:text-coral-200">
+            <AlertIcon className="mt-0.5 h-5 w-5 shrink-0" />
+            {claimError}
+          </p>
+        )}
+        {claimOk && (
+          <p className="bn-text flex items-start gap-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-sm font-semibold text-emerald-700 dark:text-emerald-200">
+            <CheckIcon className="mt-0.5 h-5 w-5 shrink-0" />
+            {claimOk}
+          </p>
+        )}
+        <motion.button
+          whileTap={{ scale: 0.97 }}
+          type="submit"
+          disabled={claimBusy}
+          className="shadow-glow font-display inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 py-2.5 font-bold text-white ring-1 ring-white/30 transition hover:brightness-110 disabled:opacity-40"
+        >
+          <CashIcon className="h-5 w-5" />
+          {claimBusy
+            ? "পাঠানো হচ্ছে…"
+            : `Claim পাঠান${selectedPkg ? ` — ৳${bn(selectedPkg.price)}` : ""}`}
+        </motion.button>
+      </form>
+
+      {/* ── My claims ── */}
+      {sub.claims.length > 0 && (
+        <div className="mt-5 border-t border-dashed border-emerald-900/10 pt-4 dark:border-white/10">
+          <h3 className="font-display text-base font-bold">
+            আমার Payment Claim
+          </h3>
+          <ul className="mt-2.5 space-y-2">
+            {sub.claims.map((c) => {
+              const badge =
+                CLAIM_STATUS_BADGES[c.status] ?? CLAIM_STATUS_BADGES.PENDING;
+              return (
+                <li
+                  key={c.id}
+                  className="flex items-center gap-3 rounded-2xl bg-emerald-600/[0.06] px-3.5 py-2.5 ring-1 ring-emerald-600/10 dark:bg-white/5 dark:ring-white/10"
+                >
+                  <IconBadge tone="gold" size="sm">
+                    <CashIcon className="h-5 w-5" />
+                  </IconBadge>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold">
+                      {findPackage(c.package)?.label ?? c.package}
+                    </span>
+                    <span className="bn-text block truncate text-xs text-emerald-900/60 dark:text-emerald-100/60">
+                      {c.method} • TrxID {c.trxId} • {fmtDay(c.createdAt)}
+                    </span>
+                  </span>
+                  <span className="font-num shrink-0 font-extrabold text-emerald-700 dark:text-emerald-200">
+                    ৳{bn(c.amount)}
+                  </span>
+                  <span
+                    className={`bn-text shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ring-1 ${badge.cls}`}
+                  >
+                    {badge.label}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
+      {/* ── Payment history ── */}
       {sub.payments.length > 0 ? (
-        <ul className="mt-3.5 space-y-2">
-          {sub.payments.map((p) => (
-            <li
-              key={p.id}
-              className="flex items-center gap-3 rounded-2xl bg-emerald-600/[0.06] px-3.5 py-2.5 ring-1 ring-emerald-600/10 dark:bg-white/5 dark:ring-white/10"
-            >
-              <IconBadge tone="emerald" size="sm">
-                <CashIcon className="h-5 w-5" />
-              </IconBadge>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-semibold">
-                  {findPackage(p.package)?.label ?? p.package}
+        <div className="mt-5 border-t border-dashed border-emerald-900/10 pt-4 dark:border-white/10">
+          <h3 className="font-display text-base font-bold">Payment History</h3>
+          <ul className="mt-2.5 space-y-2">
+            {sub.payments.map((p) => (
+              <li
+                key={p.id}
+                className="flex items-center gap-3 rounded-2xl bg-emerald-600/[0.06] px-3.5 py-2.5 ring-1 ring-emerald-600/10 dark:bg-white/5 dark:ring-white/10"
+              >
+                <IconBadge tone="emerald" size="sm">
+                  <CashIcon className="h-5 w-5" />
+                </IconBadge>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-semibold">
+                    {findPackage(p.package)?.label ?? p.package}
+                  </span>
+                  <span className="bn-text block truncate text-xs text-emerald-900/60 dark:text-emerald-100/60">
+                    {p.method}
+                    {p.note ? ` • ${p.note}` : ""} • {fmtDay(p.paidAt)}
+                  </span>
                 </span>
-                <span className="bn-text block truncate text-xs text-emerald-900/60 dark:text-emerald-100/60">
-                  {p.method}
-                  {p.note ? ` • ${p.note}` : ""} •{" "}
-                  {bn(
-                    new Date(p.paidAt).toLocaleDateString("en-GB", {
-                      day: "numeric",
-                      month: "short",
-                      year: "numeric",
-                    }),
-                  )}
+                <span className="font-num shrink-0 font-extrabold text-emerald-700 dark:text-emerald-200">
+                  ৳{bn(p.amount)}
                 </span>
-              </span>
-              <span className="font-num shrink-0 font-extrabold text-emerald-700 dark:text-emerald-200">
-                ৳{bn(p.amount)}
-              </span>
-            </li>
-          ))}
-        </ul>
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : (
-        <p className="bn-text mt-3 text-sm text-emerald-900/60 dark:text-emerald-100/60">
+        <p className="bn-text mt-4 text-sm text-emerald-900/60 dark:text-emerald-100/60">
           এখনো কোনো payment হয়নি — প্রথম মাস সম্পূর্ণ free।
         </p>
       )}

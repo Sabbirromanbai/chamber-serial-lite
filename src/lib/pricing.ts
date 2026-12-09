@@ -26,3 +26,14 @@ export function findPackage(key: string): PackageOption | null {
 }
 
 export const PAYMENT_METHODS = ["bKash", "Nagad", "Cash", "Bank", "Other"] as const;
+
+/**
+ * The ONE number every chamber pays to (GasHisab-style manual
+ * payment): bKash, Nagad and Rocket all reach this same number.
+ * Owners send money here, then submit a payment claim with the
+ * transaction id (see the PaymentClaim model).
+ */
+export const PAYMENT_NUMBER = "01608941748";
+
+/** Methods an Owner can claim to have paid with (mobile money only). */
+export const CLAIM_METHODS = ["bKash", "Nagad", "Rocket"] as const;

@@ -2,6 +2,7 @@ import type { Chamber } from "@prisma/client";
 import { prisma } from "./prisma";
 import { HttpError } from "./api";
 import { DEFAULT_CHAMBER_ID } from "./queue";
+import type { PackageOption } from "./pricing";
 import type { Actor } from "./session";
 
 /**
@@ -115,4 +116,88 @@ export async function assertChamberSubscriptionActive(
   if (!chamberId) return;
   const sub = await getChamberSubscription(chamberId);
   if (sub?.expired) throw new SubscriptionExpiredError(sub.subEndsAt);
+}
+
+export interface RecordSubscriptionPaymentInput {
+  chamberId: string;
+  /** Locked package from src/lib/pricing.ts — plan + months come from it. */
+  pkg: PackageOption;
+  amount: number;
+  method: string;
+  note?: string | null;
+  /**
+   * When set, this payment settles that Owner payment claim: inside
+   * the same transaction the claim flips PENDING → APPROVED and links
+   * to the new Payment. A claim that is no longer pending aborts the
+   * whole transaction, so a claim can never be approved (and paid)
+   * twice.
+   */
+  claimId?: string;
+}
+
+export interface RecordSubscriptionPaymentResult {
+  paymentId: string;
+  subEndsAt: Date;
+}
+
+/**
+ * Record a completed subscription payment and extend the chamber —
+ * THE one place this happens. Both the Super Admin's manual
+ * record-payment route (/api/admin/payments) and the approval of an
+ * Owner's payment claim (/api/admin/claims) go through here, so the
+ * two paths can never drift apart:
+ *
+ *  - a Payment row is created,
+ *  - the chamber's plan becomes the package's plan,
+ *  - subEndsAt extends by the package's months, counting from
+ *    whichever is later: today or the current end date.
+ *
+ * All of it runs in one transaction.
+ */
+export async function recordSubscriptionPayment(
+  input: RecordSubscriptionPaymentInput,
+): Promise<RecordSubscriptionPaymentResult> {
+  return prisma.$transaction(async (tx) => {
+    const chamber = await tx.chamber.findUnique({
+      where: { id: input.chamberId },
+    });
+    if (!chamber) throw new HttpError(404, "Chamber পাওয়া যায়নি।");
+
+    const now = new Date();
+    const base =
+      chamber.subEndsAt && chamber.subEndsAt > now ? chamber.subEndsAt : now;
+    const subEndsAt = new Date(base);
+    subEndsAt.setMonth(subEndsAt.getMonth() + input.pkg.months);
+
+    const payment = await tx.payment.create({
+      data: {
+        chamberId: chamber.id,
+        amount: input.amount,
+        package: input.pkg.key,
+        months: input.pkg.months,
+        method: input.method,
+        note: input.note ?? null,
+      },
+    });
+    await tx.chamber.update({
+      where: { id: chamber.id },
+      data: { plan: input.pkg.plan, subEndsAt },
+    });
+
+    if (input.claimId) {
+      const settled = await tx.paymentClaim.updateMany({
+        where: { id: input.claimId, status: "PENDING" },
+        data: {
+          status: "APPROVED",
+          paymentId: payment.id,
+          decidedAt: now,
+        },
+      });
+      if (settled.count === 0) {
+        throw new HttpError(409, "এই claim-এর সিদ্ধান্ত আগেই হয়ে গেছে।");
+      }
+    }
+
+    return { paymentId: payment.id, subEndsAt };
+  });
 }

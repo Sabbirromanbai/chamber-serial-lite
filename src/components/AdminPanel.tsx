@@ -82,6 +82,29 @@ interface PaymentsResponse {
   payments: PaymentItem[];
 }
 
+interface ClaimItem {
+  id: string;
+  chamberId: string;
+  chamberName: string;
+  package: string;
+  plan: string;
+  months: number;
+  amount: number;
+  method: string;
+  trxId: string;
+  senderNumber: string;
+  payerName: string;
+  status: string;
+  paymentId: string | null;
+  createdAt: string;
+  decidedAt: string | null;
+}
+
+interface ClaimsResponse {
+  pendingCount: number;
+  claims: ClaimItem[];
+}
+
 interface AccountItem {
   id: string;
   name: string;
@@ -175,6 +198,10 @@ export default function AdminPanel() {
       me && isAdmin ? "/api/admin/payments" : null,
       jsonFetcher,
     );
+  const { data: claimsData, mutate: mutateClaims } = useSWR<ClaimsResponse>(
+    me && isAdmin ? "/api/admin/claims" : null,
+    jsonFetcher,
+  );
 
   const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(
     null,
@@ -473,6 +500,18 @@ export default function AdminPanel() {
               </ul>
             )}
           </motion.section>
+
+          {/* ── Payment claims (Owner পাঠানো) ────────────── */}
+          <PaymentClaimsSection
+            claims={claimsData?.claims ?? []}
+            notify={notify}
+            fail={fail}
+            onChanged={() => {
+              void mutateClaims();
+              void mutatePayments();
+              void mutateChambers();
+            }}
+          />
 
           {/* ── Transactions ─────────────────────────────── */}
           <TransactionsSection
@@ -1183,6 +1222,192 @@ function TransactionsSection({
               </span>
             </li>
           ))}
+        </ul>
+      )}
+    </motion.section>
+  );
+}
+
+/* ── Payment claims: Owner-submitted, Admin decides ──────────── */
+
+const CLAIM_BADGES: Record<string, { label: string; cls: string }> = {
+  PENDING: {
+    label: "অপেক্ষমাণ",
+    cls: "bg-gold-400/20 text-gold-700 ring-gold-500/30 dark:text-gold-300",
+  },
+  APPROVED: {
+    label: "অনুমোদিত",
+    cls: "bg-emerald-600/10 text-emerald-700 ring-emerald-600/20 dark:text-emerald-200",
+  },
+  REJECTED: {
+    label: "বাতিল",
+    cls: "bg-coral-500/10 text-coral-600 ring-coral-500/30 dark:text-coral-300",
+  },
+};
+
+function PaymentClaimsSection({
+  claims,
+  notify,
+  fail,
+  onChanged,
+}: {
+  claims: ClaimItem[];
+  notify: (message: string) => void;
+  fail: (message: string) => void;
+  onChanged: () => void;
+}) {
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const pending = claims.filter((c) => c.status === "PENDING");
+  const decided = claims.filter((c) => c.status !== "PENDING");
+
+  async function decide(claim: ClaimItem, action: "APPROVE" | "REJECT") {
+    setBusyId(claim.id);
+    try {
+      const res = await fetch("/api/admin/claims", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ claimId: claim.id, action }),
+      });
+      const data: unknown = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(
+          (data as { error?: string } | null)?.error ??
+            "সিদ্ধান্ত দেওয়া যায়নি।",
+        );
+      }
+      onChanged();
+      notify(
+        action === "APPROVE"
+          ? `${claim.chamberName}-এর claim Approve হয়েছে — Payment record হয়ে মেয়াদ বেড়ে গেছে।`
+          : `${claim.chamberName}-এর claim Reject করা হয়েছে।`,
+      );
+    } catch (err) {
+      fail(err instanceof Error ? err.message : "কাজটি করা যায়নি।");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <motion.section
+      initial={{ opacity: 0, y: 18 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: 0.03 }}
+      className={`${cardCls} mt-4`}
+    >
+      <div className="flex items-center gap-3">
+        <IconBadge tone="gold" size="sm">
+          <ClipboardIcon className="h-5 w-5" />
+        </IconBadge>
+        <h2 className="font-display text-lg font-bold">
+          Payment Claim (Owner পাঠিয়েছে)
+        </h2>
+        <span className="font-num ml-auto rounded-full bg-gold-400/20 px-2.5 py-1 text-sm font-extrabold text-gold-700 ring-1 ring-gold-500/25 dark:text-gold-300">
+          {bn(pending.length)}টি pending
+        </span>
+      </div>
+      <p className="bn-text mt-2 text-sm text-emerald-900/60 dark:text-emerald-100/60">
+        Owner-রা bKash / Nagad / Rocket-এ টাকা পাঠিয়ে claim পাঠায়।
+        টাকা সত্যিই এসেছে কিনা নিজের নম্বরে verify করে তারপর Approve
+        করুন — Approve করলেই Payment record হয়ে ওই Chamber-এর মেয়াদ
+        বেড়ে যাবে। টাকা না এলে Reject করুন।
+      </p>
+
+      {pending.length === 0 && decided.length === 0 && (
+        <p className="bn-text mt-3 text-sm text-emerald-900/60 dark:text-emerald-100/60">
+          এখনো কোনো claim আসেনি।
+        </p>
+      )}
+
+      {pending.length > 0 && (
+        <ul className="mt-3.5 space-y-2">
+          {pending.map((c) => (
+            <li
+              key={c.id}
+              className="rounded-2xl border border-gold-500/25 bg-gold-400/[0.07] px-3.5 py-3 dark:bg-gold-400/[0.05]"
+            >
+              <div className="flex items-start gap-3">
+                <IconBadge tone="gold" size="sm">
+                  <CashIcon className="h-5 w-5" />
+                </IconBadge>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-semibold">
+                    {c.chamberName}
+                  </span>
+                  <span className="bn-text block text-xs leading-relaxed text-emerald-900/65 dark:text-emerald-100/65">
+                    {findPackage(c.package)?.label ?? c.package} •{" "}
+                    {c.method}
+                    <br />
+                    TrxID: <span className="font-num font-bold">{c.trxId}</span>
+                    {" • "}পাঠিয়েছে: {c.payerName} ({c.senderNumber})
+                    <br />
+                    {fmtDate(c.createdAt)}
+                  </span>
+                </span>
+                <span className="font-num shrink-0 text-base font-extrabold text-emerald-700 dark:text-emerald-200">
+                  ৳{bn(c.amount)}
+                </span>
+              </div>
+              <div className="mt-2.5 flex gap-2">
+                <motion.button
+                  whileTap={{ scale: 0.97 }}
+                  type="button"
+                  disabled={busyId === c.id}
+                  onClick={() => void decide(c, "APPROVE")}
+                  className="shadow-glow font-display inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 py-2 text-sm font-bold text-white ring-1 ring-white/30 transition hover:brightness-110 disabled:opacity-40"
+                >
+                  <CheckIcon className="h-4 w-4" />
+                  {busyId === c.id ? "হচ্ছে…" : "Approve — মেয়াদ বাড়ান"}
+                </motion.button>
+                <motion.button
+                  whileTap={{ scale: 0.97 }}
+                  type="button"
+                  disabled={busyId === c.id}
+                  onClick={() => void decide(c, "REJECT")}
+                  className="font-display inline-flex items-center justify-center gap-1.5 rounded-xl border border-coral-500/40 px-4 py-2 text-sm font-bold text-coral-600 transition hover:bg-coral-500 hover:text-white disabled:opacity-40 dark:text-coral-300"
+                >
+                  <XIcon className="h-4 w-4" />
+                  Reject
+                </motion.button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {decided.length > 0 && (
+        <ul className="mt-4 space-y-2 border-t border-dashed border-emerald-900/10 pt-3.5 dark:border-white/10">
+          {decided.map((c) => {
+            const badge = CLAIM_BADGES[c.status] ?? CLAIM_BADGES.PENDING;
+            return (
+              <li
+                key={c.id}
+                className="flex items-center gap-3 rounded-2xl bg-emerald-600/[0.06] px-3.5 py-2.5 ring-1 ring-emerald-600/10 dark:bg-white/5 dark:ring-white/10"
+              >
+                <IconBadge tone="emerald" size="sm">
+                  <CashIcon className="h-5 w-5" />
+                </IconBadge>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-semibold">
+                    {c.chamberName}
+                  </span>
+                  <span className="bn-text block truncate text-xs text-emerald-900/60 dark:text-emerald-100/60">
+                    {findPackage(c.package)?.label ?? c.package} •{" "}
+                    {c.method} • TrxID {c.trxId} •{" "}
+                    {c.decidedAt ? fmtDate(c.decidedAt) : fmtDate(c.createdAt)}
+                  </span>
+                </span>
+                <span className="font-num shrink-0 font-extrabold text-emerald-700 dark:text-emerald-200">
+                  ৳{bn(c.amount)}
+                </span>
+                <span
+                  className={`bn-text shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ring-1 ${badge.cls}`}
+                >
+                  {badge.label}
+                </span>
+              </li>
+            );
+          })}
         </ul>
       )}
     </motion.section>

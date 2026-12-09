@@ -77,6 +77,7 @@ model Chamber {
   users    User[]
   doctors  Doctor[]
   payments Payment[]
+  claims   PaymentClaim[]
 }
 
 /// One subscription payment from a chamber, recorded by the Super
@@ -97,6 +98,41 @@ model Payment {
   chamber Chamber @relation(fields: [chamberId], references: [id], onDelete: Cascade)
 
   @@index([chamberId])
+}
+
+/// A subscription payment CLAIM from a chamber Owner (GasHisab-style
+/// manual payment): the Owner sends money to the platform's one
+/// bKash / Nagad / Rocket number, then submits the transaction id
+/// here. A claim starts PENDING; the Super Admin verifies the money
+/// actually arrived, then Approves — which records a real Payment
+/// (paymentId) and extends the chamber's subEndsAt — or Rejects it.
+/// status: "PENDING" | "APPROVED" | "REJECTED" (plain strings, like
+/// the rest of the schema). amount / months / plan always come from
+/// the locked price table (src/lib/pricing.ts) at submit time — the
+/// client never names its own price. trxId uniqueness is enforced in
+/// the API layer (a duplicate transaction id is rejected
+/// platform-wide), deliberately NOT a database unique index.
+model PaymentClaim {
+  id           String    @id @default(cuid())
+  chamberId    String
+  package      String
+  plan         String
+  months       Int
+  amount       Int
+  method       String
+  trxId        String
+  senderNumber String
+  payerName    String
+  status       String    @default("PENDING")
+  paymentId    String?
+  createdAt    DateTime  @default(now())
+  decidedAt    DateTime?
+
+  chamber Chamber @relation(fields: [chamberId], references: [id], onDelete: Cascade)
+
+  @@index([chamberId])
+  @@index([status])
+  @@index([trxId])
 }
 
 /// A login account (Better Auth). role is one of

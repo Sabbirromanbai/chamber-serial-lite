@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { asString, errorResponse, HttpError, readJson } from "@/lib/api";
 import { resolveActor, type Actor } from "@/lib/session";
 import { findPackage, PAYMENT_METHODS } from "@/lib/pricing";
+import { recordSubscriptionPayment } from "@/lib/subscription";
 
 export const dynamic = "force-dynamic";
 
@@ -67,10 +68,6 @@ export async function POST(request: Request) {
         ? body.amount
         : Number(asString(body.amount));
 
-    const chamber = await prisma.chamber.findUnique({
-      where: { id: chamberId },
-    });
-    if (!chamber) throw new HttpError(404, "Chamber পাওয়া যায়নি।");
     if (!pkg) throw new HttpError(400, "ঠিকমতো প্যাকেজ বেছে নিন।");
     if (!(PAYMENT_METHODS as readonly string[]).includes(method)) {
       throw new HttpError(400, "পেমেন্টের মাধ্যম বেছে নিন।");
@@ -81,28 +78,22 @@ export async function POST(request: Request) {
       throw new HttpError(400, "টাকার পরিমাণ ঠিক করে লিখুন।");
     }
 
-    const now = new Date();
-    const base =
-      chamber.subEndsAt && chamber.subEndsAt > now ? chamber.subEndsAt : now;
-    const subEndsAt = new Date(base);
-    subEndsAt.setMonth(subEndsAt.getMonth() + pkg.months);
-
-    const payment = await prisma.payment.create({
-      data: {
-        chamberId: chamber.id,
-        amount,
-        package: pkg.key,
-        months: pkg.months,
-        method,
-        note: note || null,
-      },
-    });
-    await prisma.chamber.update({
-      where: { id: chamber.id },
-      data: { plan: pkg.plan, subEndsAt },
+    // The write itself (Payment row + plan + extended end date) is
+    // the shared helper in src/lib/subscription.ts — the same code
+    // path that approving an Owner payment claim uses.
+    const recorded = await recordSubscriptionPayment({
+      chamberId,
+      pkg,
+      amount,
+      method,
+      note: note || null,
     });
     return NextResponse.json(
-      { ok: true, paymentId: payment.id, subEndsAt: subEndsAt.toISOString() },
+      {
+        ok: true,
+        paymentId: recorded.paymentId,
+        subEndsAt: recorded.subEndsAt.toISOString(),
+      },
       { status: 201 },
     );
   } catch (err) {

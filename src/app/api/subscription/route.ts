@@ -16,8 +16,11 @@ export const dynamic = "force-dynamic";
  *
  * OWNER (and SUPER_ADMIN) only — Staff and Doctor accounts get a 403,
  * matching the RBAC rule that billing is the owner's business. Returns
- * the chamber's plan, subscription end date, days left, and its own
- * payment history (never another chamber's).
+ * the chamber's plan, subscription end date, days left, its own
+ * payment history, and its own payment claims with their statuses
+ * (never another chamber's). Reachable even when the subscription
+ * has expired — this is the billing view an expired Owner renews
+ * from.
  */
 export async function GET(request: Request) {
   try {
@@ -32,6 +35,7 @@ export async function GET(request: Request) {
       where: { id: chamberId },
       include: {
         payments: { orderBy: { paidAt: "desc" }, take: 20 },
+        claims: { orderBy: { createdAt: "desc" }, take: 20 },
       },
     });
     if (!chamber) {
@@ -41,6 +45,7 @@ export async function GET(request: Request) {
         daysLeft: null,
         totalPaid: 0,
         payments: [],
+        claims: [],
       });
     }
     const subEndsAt = chamber.subEndsAt;
@@ -61,6 +66,20 @@ export async function GET(request: Request) {
         method: p.method,
         note: p.note,
         paidAt: p.paidAt.toISOString(),
+      })),
+      claims: chamber.claims.map((c) => ({
+        id: c.id,
+        package: c.package,
+        plan: c.plan,
+        months: c.months,
+        amount: c.amount,
+        method: c.method,
+        trxId: c.trxId,
+        senderNumber: c.senderNumber,
+        payerName: c.payerName,
+        status: c.status,
+        createdAt: c.createdAt.toISOString(),
+        decidedAt: c.decidedAt ? c.decidedAt.toISOString() : null,
       })),
     });
   } catch (err) {
