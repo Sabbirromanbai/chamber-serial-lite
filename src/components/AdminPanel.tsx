@@ -347,7 +347,13 @@ export default function AdminPanel() {
           )}
 
           {/* ── Overview stats ───────────────────────────── */}
-          <div className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          <div className="mt-5 flex items-center gap-3 px-1">
+            <IconBadge tone="emerald" size="sm">
+              <ClipboardIcon className="h-5 w-5" />
+            </IconBadge>
+            <h2 className="font-display text-lg font-bold">এক নজরে</h2>
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
             {[
               {
                 icon: <BuildingIcon className="h-6 w-6" />,
@@ -390,18 +396,6 @@ export default function AdminPanel() {
               </div>
             ))}
           </div>
-
-          {/* ── Payment claims (Owner পাঠানো) ────────────── */}
-          <PaymentClaimsSection
-            claims={claimsData?.claims ?? []}
-            notify={notify}
-            fail={fail}
-            onChanged={() => {
-              void mutateClaims();
-              void mutatePayments();
-              void mutateChambers();
-            }}
-          />
 
           {/* ── All chambers ─────────────────────────────── */}
           <motion.section
@@ -519,6 +513,18 @@ export default function AdminPanel() {
               </ul>
             )}
           </motion.section>
+
+          {/* ── Payment claims (Owner পাঠানো) ────────────── */}
+          <PaymentClaimsSection
+            claims={claimsData?.claims ?? []}
+            notify={notify}
+            fail={fail}
+            onChanged={() => {
+              void mutateClaims();
+              void mutatePayments();
+              void mutateChambers();
+            }}
+          />
 
           {/* ── Transactions (history) ───────────────────── */}
           <TransactionsSection payments={paymentsData?.payments ?? []} />

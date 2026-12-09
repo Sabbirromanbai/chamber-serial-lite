@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import useSWR from "swr";
 import { AnimatePresence, motion } from "framer-motion";
 import type { PatientDTO, QueueState } from "@/lib/queue";
-import { fetcher, type ApiError } from "@/lib/client";
+import { fetcher, stateSwrConfig, type ApiError } from "@/lib/client";
 import { bn, dhakaTodayPretty } from "@/lib/format";
 import { findNameMatches, maskPhone, parseSerialQuery } from "@/lib/search";
 import {
@@ -107,7 +107,7 @@ export default function PatientView() {
         : "/api/state"
       : null,
     fetcher,
-    { refreshInterval: 4000 },
+    { refreshInterval: 4000, ...stateSwrConfig },
   );
 
   // The doctor whose queue is on screen (chosen, remembered, or first).
@@ -177,14 +177,24 @@ export default function PatientView() {
     if ((error as ApiError).code === "SUBSCRIPTION_EXPIRED") {
       return <ServiceOffNotice />;
     }
+    // Any other failure (usually the database still waking up) is
+    // NOT a dead end: SWR retries on its own (stateSwrConfig) and the
+    // 4-second poll keeps going, so stay on a "connecting" state —
+    // never a stuck error screen a patient wouldn't know to refresh.
     return (
-      <div className="mx-auto flex max-w-md flex-col items-center px-4 py-16 text-center">
-        <IconBadge tone="coral" size="lg">
-          <AlertIcon className="h-8 w-8" />
-        </IconBadge>
-        <p className="bn-text mt-4 text-lg font-semibold">
-          তথ্য লোড করা যায়নি। একটু পরে আবার দেখুন।
-        </p>
+      <div className="mx-auto max-w-md px-4 py-10">
+        <div className="flex flex-col items-center text-center">
+          <LiveDot />
+          <p className="bn-text mt-3 text-lg font-semibold">
+            লাইভ সিরিয়াল লোড হচ্ছে…
+          </p>
+          <p className="bn-text mt-1 text-sm text-emerald-900/60 dark:text-emerald-100/60">
+            সার্ভারের সাথে সংযোগ হচ্ছে — একটু অপেক্ষা করুন, নিজে
+            থেকেই চলে আসবে।
+          </p>
+        </div>
+        <div className="shimmer relative mt-6 h-56 overflow-hidden rounded-[2rem] bg-emerald-600/25 dark:bg-white/10" />
+        <div className="shimmer relative mt-4 h-72 overflow-hidden rounded-[2rem] bg-emerald-600/20 dark:bg-white/[0.07]" />
       </div>
     );
   }

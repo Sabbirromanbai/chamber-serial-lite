@@ -6,7 +6,7 @@ import useSWR from "swr";
 import { motion } from "framer-motion";
 import QRCode from "qrcode";
 import type { QueueState } from "@/lib/queue";
-import { fetcher } from "@/lib/client";
+import { fetcher, stateSwrConfig } from "@/lib/client";
 import { bn } from "@/lib/format";
 import { LiveDot } from "@/components/QueueBits";
 import {
@@ -25,7 +25,7 @@ import {
  * patients scan and watch their live serial.
  */
 export default function PosterPage() {
-  const { data } = useSWR<QueueState>("/api/state", fetcher);
+  const { data } = useSWR<QueueState>("/api/state", fetcher, stateSwrConfig);
   const [patientUrl, setPatientUrl] = useState("");
   const [qrSrc, setQrSrc] = useState("");
 

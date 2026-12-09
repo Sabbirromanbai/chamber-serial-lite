@@ -5,7 +5,7 @@ import Link from "next/link";
 import useSWR from "swr";
 import { AnimatePresence, motion } from "framer-motion";
 import type { DoctorDTO, QueueState } from "@/lib/queue";
-import { fetcher, sendJson } from "@/lib/client";
+import { fetcher, sendJson, stateSwrConfig } from "@/lib/client";
 import { logoutEverywhere } from "@/lib/logout";
 import { fileToImageDataUrl } from "@/lib/image";
 import AccountsPanel from "./AccountsPanel";
@@ -18,6 +18,11 @@ import {
   PAYMENT_NUMBER,
 } from "@/lib/pricing";
 import { normalizeDigits } from "@/lib/search";
+import {
+  BKASH_LOGO_URI,
+  NAGAD_LOGO_URI,
+  ROCKET_LOGO_URI,
+} from "@/lib/payment-logos";
 import {
   EmptyState,
   LiveDot,
@@ -250,6 +255,7 @@ function SelectChevron() {
 export default function Dashboard() {
   const { data, error, mutate } = useSWR<QueueState>("/api/state", fetcher, {
     refreshInterval: 4000,
+    ...stateSwrConfig,
   });
   const { data: me } = useSWR<MeResponse>("/api/me", jsonFetcher);
 
@@ -2274,6 +2280,27 @@ function fmtDay(iso: string): string {
   );
 }
 
+/**
+ * The claimable payment methods with their genuine brand logos
+ * (src/lib/payment-logos.ts) — shown on white tiles in the payment
+ * panel and as the claim form's method picker. Image sizing mirrors
+ * GasHisab's billing page: wordmarks run wide, the Rocket mark is a
+ * self-contained square.
+ */
+const PAYMENT_METHOD_LOGOS: {
+  method: (typeof CLAIM_METHODS)[number];
+  logo: string;
+  imgClass: string;
+}[] = [
+  { method: "bKash", logo: BKASH_LOGO_URI, imgClass: "h-8 w-auto sm:h-9" },
+  { method: "Nagad", logo: NAGAD_LOGO_URI, imgClass: "h-8 w-auto sm:h-9" },
+  {
+    method: "Rocket",
+    logo: ROCKET_LOGO_URI,
+    imgClass: "h-10 w-10 rounded-[10px] sm:h-11 sm:w-11",
+  },
+];
+
 function BillingSection() {
   const { data: sub, mutate: mutateSub } = useSWR<SubscriptionResponse>(
     "/api/subscription",
@@ -2291,7 +2318,21 @@ function BillingSection() {
   const [claimOk, setClaimOk] = useState("");
   const [numberCopied, setNumberCopied] = useState(false);
 
-  if (!sub) return null;
+  if (!sub) {
+    // Loading — a shimmer in the section's shape, never a blank gap.
+    return (
+      <section className={`${cardCls} mt-4`} aria-busy="true">
+        <div className="flex items-center gap-3">
+          <IconBadge tone="gold" size="sm">
+            <CashIcon className="h-5 w-5" />
+          </IconBadge>
+          <h2 className="font-display text-lg font-bold">সাবস্ক্রিপশন ও বিলিং</h2>
+        </div>
+        <div className="shimmer relative mt-4 h-24 overflow-hidden rounded-2xl bg-emerald-600/15 dark:bg-white/[0.06]" />
+        <div className="shimmer relative mt-3 h-40 overflow-hidden rounded-3xl bg-emerald-600/10 dark:bg-white/[0.05]" />
+      </section>
+    );
+  }
 
   const planLabel =
     sub.plan === "MULTI"
@@ -2507,7 +2548,37 @@ function BillingSection() {
         <p className="bn-text text-sm font-semibold text-emerald-100">
           এই নম্বরে টাকা পাঠান — bKash, Nagad, Rocket সব একই নম্বর
         </p>
-        <div className="mt-1.5 flex flex-wrap items-center gap-3">
+        {/* The three genuine wallet logos on white tiles (GasHisab's
+            billing presentation) — the artwork is made for light
+            backgrounds, so the white tile keeps it true on this dark
+            panel and in both themes. */}
+        <div
+          className="mt-3 grid grid-cols-3 gap-2.5"
+          role="list"
+          aria-label="Payment মাধ্যম"
+        >
+          {PAYMENT_METHOD_LOGOS.map((m) => (
+            <div
+              key={m.method}
+              role="listitem"
+              className="flex flex-col items-center gap-1.5"
+            >
+              <div className="flex h-14 w-full items-center justify-center rounded-2xl bg-white px-2 shadow-[0_1px_2px_rgba(4,47,46,0.15),0_10px_22px_-12px_rgba(0,0,0,0.5)] ring-1 ring-black/[0.06]">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={m.logo}
+                  alt={m.method}
+                  className={m.imgClass}
+                  loading="lazy"
+                />
+              </div>
+              <span className="text-[11px] font-bold text-emerald-50/85">
+                {m.method}
+              </span>
+            </div>
+          ))}
+        </div>
+        <div className="mt-3.5 flex flex-wrap items-center gap-3">
           <span className="font-display font-num text-3xl font-extrabold tracking-wide drop-shadow-sm sm:text-4xl">
             {bn(PAYMENT_NUMBER)}
           </span>
@@ -2591,20 +2662,42 @@ function BillingSection() {
               <CashIcon />
               মাধ্যম
             </label>
-            <div className="relative">
-              <select
-                className={selectCls}
-                value={claimMethod}
-                onChange={(e) => setClaimMethod(e.target.value)}
-                required
-              >
-                {CLAIM_METHODS.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
-              <SelectChevron />
+            {/* Method picker — the genuine logos on white tiles
+                (GasHisab-style); the picked tile is what the claim
+                submits, same as the old <select> did. */}
+            <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Payment মাধ্যম">
+              {PAYMENT_METHOD_LOGOS.map((m) => {
+                const active = claimMethod === m.method;
+                return (
+                  <button
+                    key={m.method}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => setClaimMethod(m.method)}
+                    className={`flex flex-col items-center gap-1 rounded-2xl bg-white px-1.5 py-2 shadow-[inset_0_2px_5px_rgba(4,47,46,0.06)] ring-2 transition ${
+                      active
+                        ? "ring-emerald-500"
+                        : "ring-emerald-900/15 hover:ring-emerald-500/50 dark:ring-white/25"
+                    }`}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={m.logo}
+                      alt={m.method}
+                      className={
+                        m.method === "Rocket"
+                          ? "h-8 w-8 rounded-[8px]"
+                          : "h-6 w-auto"
+                      }
+                      loading="lazy"
+                    />
+                    <span className="text-[11px] font-bold text-emerald-950">
+                      {m.method}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>

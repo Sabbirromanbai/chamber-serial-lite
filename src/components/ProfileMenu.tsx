@@ -28,9 +28,10 @@ import {
  *
  * Signed out (or auth not configured): the plain লগইন button, as
  * before. Signed in: the user's profile picture (or initials) with
- * a dropdown — name/email/role, Dashboard, Admin Panel (Super
- * Admin only), the services (live serial page, QR poster), a
- * profile-picture upload, and logout. The picture is uploaded from
+ * a dropdown — name/email/role, Dashboard, the platform owner's
+ * all-chambers page (his account only), the services (live serial
+ * page, QR poster), a profile-picture upload, and logout. The
+ * picture is uploaded from
  * a local file: the browser shrinks it to a small square data URL
  * and saves it on the account via /api/profile — no external file
  * storage involved.
@@ -47,7 +48,9 @@ type MeUser = {
 type MeResponse = { authConfigured: boolean; user: MeUser };
 
 const ROLE_LABEL: Record<string, string> = {
-  SUPER_ADMIN: "Super Admin",
+  // No "Admin / Super Admin" wording anywhere public (owner's rule,
+  // 2026-12-09) — the platform owner's badge says what he is instead.
+  SUPER_ADMIN: "প্ল্যাটফর্ম মালিক",
   OWNER: "Owner",
   STAFF: "Staff",
   DOCTOR: "Doctor",
@@ -275,7 +278,7 @@ export default function ProfileMenu() {
                   onClick={() => setOpen(false)}
                 >
                   <ShieldIcon className="h-5 w-5" />
-                  Admin Panel
+                  সব চেম্বার পরিচালনা
                 </Link>
               )}
               <Link

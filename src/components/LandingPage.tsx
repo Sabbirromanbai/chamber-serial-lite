@@ -5,7 +5,7 @@ import Link from "next/link";
 import useSWR from "swr";
 import { motion } from "framer-motion";
 import type { QueueState } from "@/lib/queue";
-import { fetcher } from "@/lib/client";
+import { fetcher, stateSwrConfig } from "@/lib/client";
 import { bn } from "@/lib/format";
 import { LiveDot } from "@/components/QueueBits";
 import ProfileMenu from "@/components/ProfileMenu";
@@ -62,6 +62,7 @@ const inputCls =
 export default function LandingPage() {
   const { data } = useSWR<QueueState>("/api/state", fetcher, {
     refreshInterval: 5000,
+    ...stateSwrConfig,
   });
 
   return (

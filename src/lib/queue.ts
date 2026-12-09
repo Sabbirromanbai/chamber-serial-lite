@@ -18,6 +18,64 @@ import { toChamberSubscription } from "./subscription";
  */
 export const DEFAULT_CHAMBER_ID = "main";
 
+/**
+ * Retry a database call through a transient failure.
+ *
+ * Production runs on Neon's free tier, which scales to zero when idle:
+ * the first query after a quiet spell can take 8–12 seconds or fail
+ * outright while the database wakes, and the caller used to surface
+ * that as an HTTP 500 — the "server doesn't load, refresh it" problem.
+ * Read paths (the queue state above all) retry a couple of times with
+ * a short backoff, so a waking database answers instead of erroring.
+ * Only connection-shaped errors are retried; a real query/logic error
+ * is thrown at once.
+ */
+export async function withDbRetry<T>(
+  fn: () => Promise<T>,
+  attempts = 3,
+): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastError = err;
+      if (attempt === attempts - 1 || !isTransientDbError(err)) throw err;
+      await new Promise((resolve) =>
+        setTimeout(resolve, 300 * 3 ** attempt),
+      );
+    }
+  }
+  throw lastError;
+}
+
+/** Connection-shaped failures worth retrying (see withDbRetry). */
+function isTransientDbError(err: unknown): boolean {
+  const e = err as { code?: unknown; name?: unknown; message?: unknown };
+  const code = typeof e?.code === "string" ? e.code : "";
+  // Prisma connection-range codes: can't reach server, timeouts,
+  // connection closed / pool timeout.
+  if (
+    code === "P1001" ||
+    code === "P1002" ||
+    code === "P1008" ||
+    code === "P1017" ||
+    code === "P2024"
+  ) {
+    return true;
+  }
+  // A Rust panic is a real engine failure — retrying cannot help.
+  // (PrismaClientInitializationError is NOT excluded: its usual cause
+  // here is exactly the cold-start "can't reach database server".)
+  if (e?.name === "PrismaClientRustPanicError") {
+    return false;
+  }
+  const message = typeof e?.message === "string" ? e.message : "";
+  return /can't reach database|connection|timed? ?out|socket|econn|fetch failed|terminated|server has closed|pool/i.test(
+    message,
+  );
+}
+
 /** The default chamber row, created from the settings on first run. */
 export async function ensureDefaultChamber(): Promise<Chamber> {
   const settings = await getSettings();
@@ -317,6 +375,16 @@ export function buildState(
 
 /** Load settings + doctors + today with all relations and build the DTO. */
 export async function getQueueState(own?: {
+  doctorId: string;
+  serial: number;
+}): Promise<QueueState> {
+  // The state feed is the app's heartbeat (patient page, homepage,
+  // dashboard, poster) — ride through a waking database instead of
+  // answering 500 (see withDbRetry).
+  return withDbRetry(() => loadQueueState(own));
+}
+
+async function loadQueueState(own?: {
   doctorId: string;
   serial: number;
 }): Promise<QueueState> {

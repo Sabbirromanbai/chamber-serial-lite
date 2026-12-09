@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { getQueueState, DEFAULT_CHAMBER_ID } from "@/lib/queue";
+import {
+  getQueueState,
+  withDbRetry,
+  DEFAULT_CHAMBER_ID,
+} from "@/lib/queue";
 import { errorResponse } from "@/lib/api";
 import { getSessionUser } from "@/lib/session";
 import {
@@ -25,8 +29,10 @@ export async function GET(request: Request) {
   try {
     const user = await getSessionUser(request);
     if (user && user.role !== "SUPER_ADMIN") {
-      const sub = await getChamberSubscription(
-        user.chamberId ?? DEFAULT_CHAMBER_ID,
+      // Same cold-start ride-through as the state itself (withDbRetry):
+      // a waking database must not turn this check into a 500 either.
+      const sub = await withDbRetry(() =>
+        getChamberSubscription(user.chamberId ?? DEFAULT_CHAMBER_ID),
       );
       if (sub?.expired) throw new SubscriptionExpiredError(sub.subEndsAt);
     }
